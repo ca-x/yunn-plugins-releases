@@ -1,0 +1,1 @@
+{"api":1,"publisher":"tech.yunn","version":"1.0.0","id":"tech.yunn.cassette.layout","kind":"layout","layout":{"slot":"now_playing","arrangement":"split","components":["AlbumArtwork","TrackTitle","ArtistName","AlbumTitle"]}}
