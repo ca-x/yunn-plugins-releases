@@ -2,7 +2,9 @@
 
 [下载最新签名目录](https://github.com/ca-x/yunn-plugins-releases/releases/latest/download/catalog.json) · [所有版本](https://github.com/ca-x/yunn-plugins-releases/releases) · [公钥](catalog.pub) · [校验和](SHA256SUMS)
 
-当前 **v1.0.0** · 目录修订 **1** · 截止 **2027-12-31 00:00 UTC**。8 套播放器外观，共 16 份 v1 只读插件，均随产品包含。主题只声明配色和排版，布局只读播放状态，无第三方 JS、原生动态库或服务器可执行程序。
+当前版本、修订号、源码提交与摘要见 [market.json](market.json)，当前有效清单以签名 [catalog.json](catalog.json) 为准。
+
+首发 **v1.0.0** · 目录修订 **1** · 截止 **2027-12-31 00:00 UTC**。8 套播放器外观，共 16 份 v1 只读插件，均随产品包含。主题只声明配色和排版，布局只读播放状态，无第三方 JS、原生动态库或服务器可执行程序。
 
 | 播放器 | 主题 | 正在播放布局 |
 | --- | --- | --- |
@@ -28,3 +30,13 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 4. `packages/` 按 ID、版本提供相同的清单和分离签名。发布者公钥 `d207e5cf509114d811b3999288fc26ed8d6aecd21e43435e84e88e7cca10c533` 不可用作目录根。下载后在根目录运行 `sha256sum -c SHA256SUMS` 可检查文件一致性，但不能代替签名验证。
 
 歌词、封面和资料维护由随 Core 构建的 `tech.yunn.metadata` 扩展提供，需在「已安装」中授权，不在可下载 UI 目录中。
+
+## 构建与发布
+
+[GitHub Actions](https://github.com/ca-x/yunn-plugins-releases/actions/workflows/build.yml) 只在本公开仓库 `main` 运行。每 15 分钟检查一次私有源码仓库 `ca-x/yunn-plugins` 的正式 `vX.Y.Z` 标签，按版本从小到大每次发布一个。GitHub 调度可能延迟。手动运行默认 `check`，仅重建、验签和打包，不写市场。`publish` 可指定未发布标签和预期源码提交；`v1.0.0` 仅支持回放校验。
+
+- `source-read` 环境只允许 `main` 分支；`SRC_DEPLOY_KEY` 是仅可读取插件源仓库的独立 Deploy Key。构建锁定标签对应提交，运行 Rust 和 Node 构建，不缓存、不上传源码或构建日志。目录及发布者的签名私钥不进入 GitHub。仅 `publish` 任务使用内置令牌写本仓库。
+- 对照离线签发的目录逐字节核验全部重建清单、两级签名、有效期和版本。仅输出公开清单和分离签名、根公钥、目录、校验表和离线 ZIP。旧包路径保留，当前 ZIP 和 SHA256SUMS 只包含本版目录对应文件。`market.json` 仅用于发行对账，不是信任根。
+- `main` 和同名公开标签原子推送成功即对 Core 生效。之后补齐草稿的四份附件，核对 GitHub SHA-256 再公开。若中断，下一轮先按 `market.json` 固定的源码提交恢复；同名异内容、异常草稿或标签移动会停止，须人工核对。已发布版本不覆盖，内容修正须重新签发更高修订。不要移动标签或回退 `main`。
+
+本地检查：`actionlint` 和 `python3 -B -m unittest discover -s .github/ci -v`。发行使用 GitHub 托管 Linux 环境的 Git、GitHub CLI、Python 3、OpenSSL 3、Rust/Cargo 和 Node.js，使用固定提交的 `actions/checkout`（MIT）；不向插件包添加运行时依赖。

@@ -1,0 +1,126 @@
+name: Build Yunn plugin market
+run-name: ${{ inputs.mode || 'watch' }} ${{ inputs.tag || 'stable tags' }}
+on:
+  schedule:
+    - cron: '12,27,42,57 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [check, publish]
+        default: check
+        required: true
+      tag:
+        description: Private stable tag (vX.Y.Z)
+        type: string
+        default: v1.0.0
+        required: true
+      revision:
+        description: Expected private commit (optional)
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: yunn-plugin-market
+  cancel-in-progress: false
+jobs:
+  resolve:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ca-x/yunn-plugins-releases'
+    environment: source-read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      source: ${{ steps.pick.outputs.source }}
+    steps:
+      - &market
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: bash .github/ci/tags.sh
+        env:
+          SRC_DEPLOY_KEY: ${{ secrets.SRC_DEPLOY_KEY }}
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PIN: ${{ inputs.revision }}
+          MODE: ${{ inputs.mode || 'publish' }}
+        run: |
+          LATEST=$(gh api repos/ca-x/yunn-plugins-releases/releases/latest --jq .tag_name)
+          export LATEST
+          python3 .github/ci/market.py select
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.tag != ''
+    environment: source-read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      catalog: ${{ steps.verify.outputs.catalog }}
+    env: &identity
+      TAG: ${{ needs.resolve.outputs.tag }}
+      SOURCE: ${{ needs.resolve.outputs.source }}
+    steps:
+      - *market
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ca-x/yunn-plugins
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
+          path: private
+          ssh-key: ${{ secrets.SRC_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Rebuild manifests without caching or logging private sources
+        working-directory: private
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test ! -e dist
+          cargo run --locked > /dev/null 2>&1
+          node build.mjs > /dev/null 2>&1
+      - id: verify
+        run: |
+          if [[ "$TAG" == v1.0.0 ]]; then
+            git fetch --depth=1 origin refs/tags/v1.0.0
+            git show FETCH_HEAD:catalog.json > baseline.json
+          fi
+          python3 .github/ci/market.py build
+  check:
+    if: inputs.mode == 'check'
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env: *identity
+    steps:
+      - *market
+      - run: python3 -B -m unittest discover -s .github/ci -v
+      - &pack
+        name: Verify both signing identities and assemble public packages
+        env:
+          CATALOG: ${{ needs.build.outputs.catalog }}
+        run: |
+          if [[ "$TAG" == v1.0.0 ]]; then
+            git fetch --depth=1 origin refs/tags/v1.0.0
+            git show FETCH_HEAD:SHA256SUMS > baseline.sums
+            git show FETCH_HEAD:catalog.json > catalog.json
+            git restore --source=FETCH_HEAD --worktree packages
+          fi
+          python3 .github/ci/market.py package
+          (cd "$RUNNER_TEMP/market" && sha256sum --check SHA256SUMS)
+  publish:
+    if: github.event_name == 'schedule' || inputs.mode == 'publish'
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env: *identity
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          fetch-depth: 0
+      - *pack
+      - name: Advance market and finish verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci/publish.py
