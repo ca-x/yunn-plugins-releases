@@ -47,6 +47,8 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 
 ## 原生音源目录（独立签发）
 
-Core ≥ 0.3.44 内置[服务公钥](services.pub)与首份[签名目录](services.json)。修订 1 收录 [LX 1.1.0](https://github.com/ca-x/yunn-plugins-releases/releases/tag/lx-v1.1.0)（Linux x86_64、aarch64），保留 1.0.0 供重启验包，2027-12-28 00:00 UTC 到期。管理员在官方市场选择「在线音源 → 检查音源插件更新」，确认后再安装。需旗舰版槽位 5001，升级后重新导入并审批来源。包内没有音源。
+Core ≥ 0.3.45 使用[签名目录修订 2](services-v2.json)，追加 [LX 1.2.0](https://github.com/ca-x/yunn-plugins-releases/releases/tag/lx-v1.2.0)。重新导入 JS 并启用后可直接选平台搜索，不再导入歌单。播放需另行批准域名。旧 Core 使用原目录，避免提供不支持的插件。
+
+Core 0.3.44 内置[服务公钥](services.pub)与首份[签名目录](services.json)。修订 1 收录 [LX 1.1.0](https://github.com/ca-x/yunn-plugins-releases/releases/tag/lx-v1.1.0)（Linux x86_64、aarch64），保留 1.0.0 供重启验包，2027-12-28 00:00 UTC 到期。管理员在官方市场选择「在线音源 → 检查音源插件更新」，确认后再安装。需旗舰版槽位 5001，升级后重新导入并审批来源。包内没有音源。
 
 `services.json` 中的 `signature` 为 Ed25519 十六进制签名，消息是 `payload` 字符串原始 UTF-8 字节，不重排 JSON。公钥以 Core 内置值为准，不在线更换。每次发布提升修订，保留历史条目并追加新版本。过期后停止新安装，已安装包仍会在启动时核验。构建成功不代表获准分发，主题发布流程和密钥均不能授权原生程序。
