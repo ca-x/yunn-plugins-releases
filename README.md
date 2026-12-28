@@ -44,3 +44,9 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 ## V2 在线音源
 
 `lx-v*` 是 [独立部署的服务插件](https://github.com/ca-x/yunn-plugins-releases/releases?q=lx-v)，不是 v1 目录条目，不改变 Latest。公开 Actions 仅构建 Linux 双架构 LX，部署者验证后按包内说明用独立密钥离线签署。不内置音源或用户数据。
+
+## 原生音源目录（独立签发）
+
+Core ≥ 0.3.44 内置[服务公钥](services.pub)与首份[签名目录](services.json)。修订 1 收录 [LX 1.1.0](https://github.com/ca-x/yunn-plugins-releases/releases/tag/lx-v1.1.0)（Linux x86_64、aarch64），保留 1.0.0 供重启验包，2027-12-28 00:00 UTC 到期。管理员在官方市场选择「在线音源 → 检查音源插件更新」，确认后再安装。需旗舰版槽位 5001，升级后重新导入并审批来源。包内没有音源。
+
+`services.json` 中的 `signature` 为 Ed25519 十六进制签名，消息是 `payload` 字符串原始 UTF-8 字节，不重排 JSON。公钥以 Core 内置值为准，不在线更换。每次发布提升修订，保留历史条目并追加新版本。过期后停止新安装，已安装包仍会在启动时核验。构建成功不代表获准分发，主题发布流程和密钥均不能授权原生程序。
