@@ -1,4 +1,4 @@
-name: Build signed-service candidates
+name: Publish LX and signed service catalog
 run-name: LX ${{ inputs.mode }} ${{ inputs.tag }}
 on:
   workflow_dispatch:
@@ -14,13 +14,13 @@ on:
       mode:
         required: true
         type: choice
-        options: [check, publish]
+        options: [check, publish, renew]
 permissions:
   contents: read
 concurrency: lx-service
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && github.repository == 'ca-x/yunn-plugins-releases'
+    if: inputs.mode != 'renew' && github.ref == 'refs/heads/main' && github.repository == 'ca-x/yunn-plugins-releases'
     environment: source-read
     strategy:
       matrix:
@@ -64,6 +64,8 @@ jobs:
   publish:
     if: inputs.mode == 'publish'
     needs: build
+    outputs:
+      sums: ${{ steps.release.outputs.sums }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -72,13 +74,70 @@ jobs:
         with:
           pattern: lx-*
           merge-multiple: true
-      - env:
+      - id: release
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
         run: |
           sha256sum "$TAG"-linux-{aarch64,x86_64}.tar.gz > SHA256SUMS
+          echo "sums=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           gh release create "$TAG" --target "$GITHUB_SHA" --latest=false \
             --title "LX ${TAG#lx-v} · Core V2" \
             --notes 'Core ≥ 0.3.44，授权槽 5001。支持分步配置、批量脚本地址和 GitHub 正式版更新，无内置音源。经独立签发后可从韵声插件市场安装。' \
             SHA256SUMS "$TAG"-linux-{aarch64,x86_64}.tar.gz
+  catalog:
+    needs: publish
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      github.repository == 'ca-x/yunn-plugins-releases' &&
+      (inputs.mode == 'renew' || (inputs.mode == 'publish' && needs.publish.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: service-signing
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TAG: ${{ inputs.tag }}
+      SOURCE: ${{ inputs.revision }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+      - name: Verify release assets and immutable source revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^lx-v[0-9]+\.[0-9]+\.[0-9]+$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          RELEASE_DIR="$RUNNER_TEMP/lx-release"
+          echo "RELEASE_DIR=$RELEASE_DIR" >> "$GITHUB_ENV"
+          mkdir "$RELEASE_DIR"
+          gh release download "$TAG" -D "$RELEASE_DIR" -p SHA256SUMS -p "$TAG-linux-*.tar.gz"
+          echo "ISSUED=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)" >> "$GITHUB_ENV"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
+          cd "$RELEASE_DIR"
+          for file in SHA256SUMS "$TAG"-linux-{aarch64,x86_64}.tar.gz; do
+            digest=$(jq -er --arg f "$file" '.assets[]|select(.name==$f)|.digest' "$RUNNER_TEMP/release.json")
+            test "sha256:$(sha256sum "$file" | cut -d' ' -f1)" = "$digest"
+          done
+          for arch in aarch64 x86_64; do
+            file="$TAG-linux-$arch.tar.gz"
+            test "$(tar -xOf "$file" ./REVISION)" = "$SOURCE"
+            tar -xOf "$file" ./lx/manifest.json | jq -e --arg v "${TAG#lx-v}" '.id=="tech.yunn.lx" and .version==$v'
+          done
+      - name: Sign verified catalog only
+        env:
+          SERVICES_SIGNING_KEY: ${{ secrets.SERVICES_SIGNING_KEY }}
+          EXPECTED_SUMS: ${{ needs.publish.outputs.sums }}
+        run: node .github/scripts/catalog.mjs
+      - name: Publish signed catalog without overwriting concurrent changes
+        run: |
+          git diff --quiet -- services-v2.json && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add services-v2.json
+          git commit -m "Update signed service catalog for $TAG"
+          git push origin HEAD:main
