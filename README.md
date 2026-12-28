@@ -40,3 +40,7 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 - `main` 和同名公开标签原子推送成功即对 Core 生效。之后补齐草稿的四份附件，核对 GitHub SHA-256 再公开。若中断，下一轮先按 `market.json` 固定的源码提交恢复；同名异内容、异常草稿或标签移动会停止，须人工核对。已发布版本不覆盖，内容修正须重新签发更高修订。不要移动标签或回退 `main`。
 
 本地检查：`actionlint` 和 `python3 -B -m unittest discover -s .github/ci -v`。发行使用 GitHub 托管 Linux 环境的 Git、GitHub CLI、Python 3、OpenSSL 3、Rust/Cargo 和 Node.js，使用固定提交的 `actions/checkout`（MIT）；不向插件包添加运行时依赖。
+
+## V2 在线音源
+
+`lx-v*` 是 [独立部署的服务插件](https://github.com/ca-x/yunn-plugins-releases/releases?q=lx-v)，不是 v1 目录条目，不改变 Latest。公开 Actions 仅构建 Linux 双架构 LX，部署者验证后按包内说明用独立密钥离线签署。不内置音源或用户数据。

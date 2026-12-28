@@ -1,0 +1,84 @@
+name: Build signed-service candidates
+run-name: LX ${{ inputs.mode }} ${{ inputs.tag }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Immutable private LX tag
+        required: true
+        type: string
+      revision:
+        description: Expected full source commit
+        required: true
+        type: string
+      mode:
+        required: true
+        type: choice
+        options: [check, publish]
+permissions:
+  contents: read
+concurrency: lx-service
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ca-x/yunn-plugins-releases'
+    environment: source-read
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag }}
+      SOURCE: ${{ inputs.revision }}
+    steps:
+      - run: |
+          [[ "$TAG" =~ ^lx-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ca-x/yunn-plugins
+          ref: refs/tags/${{ inputs.tag }}
+          ssh-key: ${{ secrets.SRC_DEPLOY_KEY }}
+          persist-credentials: false
+          sparse-checkout: services
+      - name: Verify source and build only LX against Debian bookworm
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          cd services
+          test "$(jq -r .version lx/manifest.json)" = "${TAG#lx-v}"
+          test "$(jq -r .id lx/manifest.json)" = tech.yunn.lx
+          docker run --rm -v "$PWD:/work" -w /work rust:1.100-bookworm \
+            sh -ec 'cargo test --release --locked -p lx && cargo build --locked --release -p lx' > /dev/null 2>&1
+          mkdir -p staging/lx
+          install -m755 target/release/lx staging/worker
+          cp README.md pack.mjs staging/
+          cp lx/{manifest.json,rquickjs.txt} staging/lx/
+          printf '%s\n' "$SOURCE" > staging/REVISION
+          tar -czf "../$TAG-linux-$(uname -m).tar.gz" -C staging .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lx-${{ matrix.runner }}
+          path: lx-v*-linux-*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+  publish:
+    if: inputs.mode == 'publish'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lx-*
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          sha256sum "$TAG"-linux-{aarch64,x86_64}.tar.gz > SHA256SUMS
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest=false \
+            --title "LX ${TAG#lx-v} · Core V2" \
+            --notes '独立部署包，非主题市场更新。Core ≥ 0.3.42，授权槽 5001。无内置音源。请核验构建并按包内 README 离线签署，勿将私钥上传服务端。' \
+            SHA256SUMS "$TAG"-linux-{aarch64,x86_64}.tar.gz
