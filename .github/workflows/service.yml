@@ -80,5 +80,5 @@ jobs:
           sha256sum "$TAG"-linux-{aarch64,x86_64}.tar.gz > SHA256SUMS
           gh release create "$TAG" --target "$GITHUB_SHA" --latest=false \
             --title "LX ${TAG#lx-v} · Core V2" \
-            --notes '独立部署包，非主题市场更新。Core ≥ 0.3.42，授权槽 5001。无内置音源。请核验构建并按包内 README 离线签署，勿将私钥上传服务端。' \
+            --notes 'Core ≥ 0.3.44，授权槽 5001。支持分步配置、批量脚本地址和 GitHub 正式版更新，无内置音源。经独立签发后可从韵声插件市场安装。' \
             SHA256SUMS "$TAG"-linux-{aarch64,x86_64}.tar.gz
