@@ -17,6 +17,12 @@
 | iPod | [tech.yunn.ipod.theme](packages/tech.yunn.ipod.theme/1.0.0/manifest.json) | [tech.yunn.ipod.layout](packages/tech.yunn.ipod.layout/1.0.0/manifest.json) |
 | 锤子唱机 | [tech.yunn.smartisan.theme](packages/tech.yunn.smartisan.theme/1.0.0/manifest.json) | [tech.yunn.smartisan.layout](packages/tech.yunn.smartisan.layout/1.0.0/manifest.json) |
 
+## 韵声音效 · 静态预设包
+
+[下载韵声音效 0.1.0](https://github.com/ca-x/yunn-plugins-releases/releases/tag/effects-v0.1.0) · Core ≥ 0.3.56，桌面端 ≥ 0.3.55。此包独立于外观和服务目录，不含可执行程序。
+
+管理员下载 `yunn.effects.yne`，核对同页 `SHA256SUMS`，在「插件管理 → 插件市场 → 从本地安装」中验证并安装，再到「已安装 → 韵声音效 → 设置」启用。配对的桌面端在「声音效果 → 音效」中可试听六个预设，不覆盖本机曲线。需要具备相应权益的旗舰版商店授权和 Core 联网验证，离线证书需先明确同意联网。
+
 ## 如何使用
 
 1. 使用支持相应渲染器的播放器：内置主题在播放页直接切换，无需配置市场。锤子唱机的 Web 渲染器从 Core 0.3.36 提供；旧版原生客户端需要更新程序才能支持，下载布局不会安装渲染器。
