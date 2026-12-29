@@ -21,6 +21,8 @@ def resolve(tag, source, mode):
     require(slug in PROFILES and max(version(number)) < 2**32, 'invalid service tag')
     require(re.fullmatch('[0-9a-f]{40}', source), 'expected full source revision')
     profile = PROFILES[slug]
+    if slug == 'netease' and version(number) < (0, 1, 1):
+        profile = dict(profile, core='0.3.52', notes='原生搜索、播放及同步歌词，仅限有权访问的匿名免费内容。')
     require(mode in ('check', 'publish', 'renew'), 'invalid service mode')
     require(mode != 'renew' or profile['market'], 'templates have no catalog entry to renew')
     return slug, number[1:], profile
@@ -47,7 +49,17 @@ def check_manifest(manifest, slug, number):
     if not profile.get('lyrics'):
         return
     browse = manifest['browse']
-    require(set(manifest) <= {'id', 'name', 'version', 'protocol', 'request', 'settings', 'editor', 'browse'}
+    fields = {'id', 'name', 'version', 'protocol', 'request', 'settings', 'editor', 'browse'}
+    if slug == 'netease' and version('v' + number) >= (0, 1, 1):
+        fields.add('autoHosts')
+        require(manifest.get('autoHosts') == {
+            'api': ['music.163.com'],
+            'media': [f'm{i}.music.126.net' for i in (7, 8, 10, 701, 801)],
+        }, 'unexpected NetEase playback domains')
+        require(manifest.get('editor', {}).get('messages', {}).get('account') == [
+            '扫码登录网易云音乐', 'Scan to sign in to NetEase Cloud Music'
+        ], 'missing NetEase sign-in declaration')
+    require(set(manifest) <= fields
             and set(browse) <= {'actions', 'hosts', 'lyrics', 'metadataProbe'}
             and browse.get('lyrics') is True and browse['actions'] == ['search']
             and manifest['request'] == ['ui'], 'expected lyrics service')

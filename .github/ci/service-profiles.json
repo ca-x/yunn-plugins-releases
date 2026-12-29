@@ -18,9 +18,9 @@
     "market": true,
     "name": "网易云音乐 / NetEase Cloud Music",
     "notice": "README.md",
-    "core": "0.3.52",
+    "core": "0.3.54",
     "lyrics": true,
-    "notes": "原生搜索、播放及同步歌词，仅限有权访问的匿名免费内容；不支持会员、付费或试听。"
+    "notes": "可匿名使用或在插件设置中扫码登录。按来源选择是否自动允许播放域名。仅播放平台明确授权的整曲，不支持试听或 DRM。"
   },
   "musicnest": {
     "market": false,

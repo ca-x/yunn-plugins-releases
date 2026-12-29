@@ -43,7 +43,7 @@ class ServiceTest(unittest.TestCase):
                 service.check_core(service.PROFILES[slug])
             inspect.return_value = json.dumps({'manifests': images})
             service.check_core(service.PROFILES[slug])
-            self.assertEqual(inspect.call_args.args[0], ['docker', 'manifest', 'inspect', 'ghcr.io/ca-x/yunn-core:0.3.52'])
+            self.assertEqual(inspect.call_args.args[0], ['docker', 'manifest', 'inspect', 'ghcr.io/ca-x/yunn-core:' + ('0.3.54' if slug == 'netease' else '0.3.52')])
             self.assertIn('DOCKER_CONFIG', inspect.call_args.kwargs['env'])
 
     def verify(self, slug, manifest, arch='x86_64', **changes):
@@ -81,6 +81,21 @@ class ServiceTest(unittest.TestCase):
                 del manifest['browse']['lyrics']
                 with self.assertRaises(ValueError):
                     self.verify(slug, manifest)
+
+    def test_netease_account_requires_new_core_and_exact_hosts(self):
+        slug, number, profile = service.resolve('netease-v0.1.1', SOURCE, 'publish')
+        self.assertEqual(profile['core'], '0.3.54')
+        hosts = dict(api=['music.163.com'], media=[f'm{i}.music.126.net' for i in (7, 8, 10, 701, 801)])
+        manifest = dict(id='tech.yunn.netease', name=profile['name'], version=number, protocol=2,
+                        request=['ui'], settings=[], autoHosts=hosts,
+                        editor=dict(messages=dict(account=['扫码登录网易云音乐', 'Scan to sign in to NetEase Cloud Music'])),
+                        browse=dict(actions=['search'], lyrics=True, hosts=['music.163.com'], metadataProbe=True))
+        service.check_manifest(manifest, slug, number)
+        for change in [dict(autoHosts=dict(hosts, api=['other.example.org'])),
+                       dict(autoHosts=dict(hosts, media=hosts['media'] + ['untrusted.example.org'])),
+                       dict(autoHosts=None), dict(editor={}), dict(settings=[dict(key='other')])]:
+            with self.assertRaises(ValueError):
+                service.check_manifest(dict(manifest, **change), slug, number)
 
     def test_reject_mismatched_metadata_and_extra_files(self):
         manifest = dict(id='tech.yunn.netease', name='网易云音乐 / NetEase Cloud Music', version='0.1.0',
