@@ -1,0 +1,112 @@
+"""Public release policy. Inspect archives as data; never import their pack.mjs."""
+import gzip
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+from market import require, version
+
+PROFILES = json.loads(Path(__file__).with_name('service-profiles.json').read_bytes())
+MACHINES = {'x86_64': 62, 'aarch64': 183}  # Linux ELF e_machine
+
+
+def resolve(tag, source, mode):
+    slug, _, number = tag.partition('-')
+    require(slug in PROFILES and max(version(number)) < 2**32, 'invalid service tag')
+    require(re.fullmatch('[0-9a-f]{40}', source), 'expected full source revision')
+    profile = PROFILES[slug]
+    require(mode in ('check', 'publish', 'renew'), 'invalid service mode')
+    require(mode != 'renew' or profile['market'], 'templates have no catalog entry to renew')
+    return slug, number[1:], profile
+
+
+def check_core(profile):
+    # Match the Core publisher's anonymous multi-platform visibility check.
+    if not profile.get('lyrics'):
+        return
+    image = 'ghcr.io/ca-x/yunn-core:' + profile['core']
+    with tempfile.TemporaryDirectory() as config:
+        raw = subprocess.check_output(['docker', 'manifest', 'inspect', image],
+                                      env=dict(os.environ, DOCKER_CONFIG=config))
+    platforms = [m['platform'] for m in json.loads(raw)['manifests']]
+    require(sorted(p['architecture'] for p in platforms if p['os'] == 'linux') == ['amd64', 'arm64'],
+            f'publish both Linux architectures of {image} first')
+
+
+def check_manifest(manifest, slug, number):
+    profile = PROFILES[slug]
+    require(manifest['id'] == 'tech.yunn.' + slug and manifest['name'] == profile['name']
+            and manifest['version'] == number and type(manifest['protocol']) is int
+            and manifest['protocol'] == 2, 'wrong service manifest')
+    if not profile.get('lyrics'):
+        return
+    browse = manifest['browse']
+    require(set(manifest) <= {'id', 'name', 'version', 'protocol', 'request', 'settings', 'editor', 'browse'}
+            and set(browse) <= {'actions', 'hosts', 'lyrics', 'metadataProbe'}
+            and browse.get('lyrics') is True and browse['actions'] == ['search']
+            and manifest['request'] == ['ui'], 'expected lyrics service')
+    if slug == 'netease':
+        require(browse['hosts'] == ['music.163.com'] and browse.get('metadataProbe') is True
+                and manifest['settings'] == [], 'invalid NetEase host or configuration')
+    elif slug == 'musicnest':
+        field, = manifest['settings']
+        require(not profile['market'] and browse['hosts'] == [] and field['key'] == 'host'
+                and field['type'] == 'choice' and field['options'] == [], 'expected unbound MusicNest template')
+
+
+def verify(file, arch, source, slug, number):
+    require(0 < file.stat().st_size <= 4 << 20, 'invalid archive size')
+    with gzip.open(file, 'rb') as compressed:
+        raw = compressed.read((80 << 20) + 1)
+    require(len(raw) <= 80 << 20, 'oversized archive')
+    manifest = f'{slug}/manifest.json'
+    expected = {'worker', 'README.md', 'pack.mjs', 'REVISION', manifest, f"{slug}/{PROFILES[slug]['notice']}"}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode='r:') as archive:
+        for member in archive:
+            if member.isdir() and member.name in ('.', './' + slug):
+                continue
+            path = member.name.removeprefix('./')
+            require(member.isfile() and member.size > 0 and path in expected, 'unexpected or empty member')
+            expected.remove(path)
+            if path == 'worker':
+                header = archive.extractfile(member).read(20)
+                require(member.size <= 64 << 20 and header.startswith(b'\x7fELF\x02\x01')
+                        and header[18:20] == MACHINES[arch].to_bytes(2, 'little'), 'wrong worker architecture')
+            elif path == 'REVISION':
+                require(archive.extractfile(member).read() == (source + '\n').encode(), 'wrong revision')
+            elif path == manifest:
+                require(member.size <= 32768, 'oversized manifest')
+                check_manifest(json.load(archive.extractfile(member)), slug, number)
+    require(not expected, f'missing files: {sorted(expected)}')
+
+
+def main():
+    env = os.environ
+    tag, source, mode = env['TAG'], env['SOURCE'], env['MODE']
+    slug, number, profile = resolve(tag, source, mode)
+    if sys.argv[1] == 'resolve':
+        if mode == 'publish':
+            check_core(profile)
+        notes = f"Core ≥ {profile['core']}，授权槽 5001。{profile['notes']}"
+        if profile['market']:
+            notes += '经独立签发后可从韵声插件市场安装。'
+        outputs = dict(slug=slug, version=number, notice=profile['notice'], notes=notes,
+                       title=profile.get('title', profile['name']), market=json.dumps(profile['market']))
+        for key, value in outputs.items():
+            print(f'{key}={value}')
+    elif sys.argv[1] == 'verify':
+        for arch in sys.argv[2:] or MACHINES:
+            require(arch in MACHINES, 'unsupported architecture')
+            verify(Path(env['RELEASE_DIR'])/f'{tag}-linux-{arch}.tar.gz', arch, source, slug, number)
+    else:
+        raise ValueError('unknown command')
+
+
+if __name__ == '__main__':
+    main()

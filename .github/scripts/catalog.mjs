@@ -6,11 +6,12 @@ import { join } from 'node:path';
 
 const { TAG, MODE, RELEASE_DIR, EXPECTED_SUMS, ISSUED } = process.env;
 assert(['publish', 'renew'].includes(MODE));
-const tag = /^(lx|mygo)-v(\d+\.\d+\.\d+)$/.exec(TAG);
-assert(tag, 'Invalid service tag');
+const profiles = JSON.parse(readFileSync(new URL('../ci/service-profiles.json', import.meta.url)));
+const tag = /^([a-z]+)-v(\d+\.\d+\.\d+)$/.exec(TAG);
+assert(tag && profiles[tag[1]]?.market === true, 'Not a market service tag');
 const [, slug, version] = tag;
 const id = `tech.yunn.${slug}`;
-const name = slug === 'lx' ? '洛雪 · LX' : 'MyGo Music';
+const { name } = profiles[slug];
 const parts = version.split('.').map(Number);
 assert(parts.join('.') === version && parts.every(n => n <= 0xffffffff));
 const file = 'services-v2.json';
@@ -54,8 +55,17 @@ assert(Number.isSafeInteger(expiry) && expiry > Date.now()/1000);
 if (MODE === 'renew' && expiry <= catalog.expires) process.exit(0);
 catalog.expires = Math.max(catalog.expires, expiry);
 assert(Number.isSafeInteger(++catalog.revision));
+// Core 0.3.45–0.3.51 reject the entire catalog on any unknown field.
+// Never spread the release profile (Core requirement, lyrics, etc.) into an offer.
+assert.deepEqual(Object.keys(catalog).sort(), ['expires', 'format', 'items', 'revision']);
+for (const offer of catalog.items) {
+  assert.deepEqual(Object.keys(offer).sort(), ['digests', 'id', 'name', 'slug', 'version']);
+  assert.deepEqual(Object.keys(offer.digests).sort(), ['aarch64', 'x86_64']);
+}
 const payload = JSON.stringify(catalog);
 const signature = sign(null, Buffer.from(payload), key);
 assert(verify(null, Buffer.from(payload), pub, signature));
-writeFileSync(file, JSON.stringify({payload, signature:signature.toString('hex')})+'\n');
+const next = JSON.stringify({payload, signature:signature.toString('hex')})+'\n';
+assert(Buffer.byteLength(next) <= 512 * 1024, 'Core catalog size limit exceeded');
+writeFileSync(file, next);
 console.log(`${name} ${version}: signed revision ${catalog.revision}`);
