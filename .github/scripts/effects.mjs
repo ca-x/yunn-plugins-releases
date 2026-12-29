@@ -46,7 +46,7 @@ export function release(bytes, tag, digest, publisher) {
   assert(bytes.length && bytes.length <= 96*1024);
   assert.equal(createHash('sha256').update(bytes).digest('hex'), digest);
   const env = JSON.parse(bytes);
-  assert.deepEqual(Object.keys(env).sort(), ['ciphertext','header','nonce','signature']);
+  assert.deepEqual(Object.keys(env).sort(), ['ciphertext','header','keyBox','nonce','signature']);
   const decode = field => {
     const value = Buffer.from(env[field], 'base64');
     assert.equal(value.toString('base64').replace(/=+$/, ''), env[field]);
@@ -56,10 +56,15 @@ export function release(bytes, tag, digest, publisher) {
   assert(header.length <= 1024 && nonce.length === 12 && data.length > 16 && data.length <= 65552);
   const length = Buffer.alloc(4);
   length.writeUInt32BE(header.length);
-  const signed = Buffer.concat([Buffer.from('yunn.effects.v1\0'), length, header, nonce, data]);
+  const keyBox = decode('keyBox');
+  assert.equal(keyBox.length, 148);
+  assert(keyBox.some(b => b !== 0));
+  const body = Buffer.concat([Buffer.from('yunn.effects.v2\0'), length, header, nonce, data]);
+  const hash = createHash('sha256').update(body).digest();
+  const signed = Buffer.concat([Buffer.from('yunn.effects.grant.v2\0'), hash, keyBox]);
   assert(verify(null, signed, publisher, decode('signature')), 'invalid publisher signature');
   const {version,revision} = JSON.parse(header);
-  assert.deepEqual(JSON.parse(header), {schema:1,id,version,revision,engine:1,kid:'yunn-publisher-1'});
+  assert.deepEqual(JSON.parse(header), {schema:2,id,version,revision,engine:1,kid:'yunn-publisher-1'});
   assert(versionParts(version));
   assert.equal(tag, `effects-v${version}`);
   assert(Number.isSafeInteger(revision) && revision > 0);

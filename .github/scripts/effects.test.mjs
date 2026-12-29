@@ -5,21 +5,26 @@ import {latest,reconcile,release,update} from './effects.mjs';
 
 function fixture() {
   const {publicKey, privateKey} = generateKeyPairSync('ed25519');
-  const header = Buffer.from(JSON.stringify({schema:1,id:'yunn.effects',version:'0.1.0',revision:1,engine:1,kid:'yunn-publisher-1'}));
+  const header = Buffer.from(JSON.stringify({schema:2,id:'yunn.effects',version:'0.1.0',revision:1,engine:1,kid:'yunn-publisher-1'}));
   const nonce = Buffer.alloc(12), ciphertext = Buffer.alloc(20), length = Buffer.alloc(4);
   length.writeUInt32BE(header.length);
-  const signature = sign(null,Buffer.concat([Buffer.from('yunn.effects.v1\0'),length,header,nonce,ciphertext]),privateKey);
-  const pack = () => Buffer.from(JSON.stringify(Object.fromEntries(Object.entries({header,nonce,ciphertext,signature})
+  const keyBox = Buffer.alloc(148, 3);
+  const hash = createHash('sha256').update(Buffer.concat([Buffer.from('yunn.effects.v2\0'),length,header,nonce,ciphertext])).digest();
+  const signature = sign(null,Buffer.concat([Buffer.from('yunn.effects.grant.v2\0'),hash,keyBox]),privateKey);
+  const pack = () => Buffer.from(JSON.stringify(Object.fromEntries(Object.entries({header,nonce,ciphertext,keyBox,signature})
     .map(([k,v])=>[k,v.toString('base64').replace(/=+$/,'')]))));
   const check = (tag='effects-v0.1.0', digest=createHash('sha256').update(pack()).digest('hex'))=>release(pack(),tag,digest,publicKey);
-  return {check,ciphertext};
+  return {check,ciphertext,keyBox};
 }
 
 test('require publisher signature, tag and pinned release digest', () => {
-  const {check,ciphertext} = fixture();
+  const {check,ciphertext,keyBox} = fixture();
   assert.equal(check().id,'yunn.effects');
   assert.throws(()=>check('effects-v0.2.0'));
   assert.throws(()=>check(undefined,'0'.repeat(64)));
+  keyBox[0]++;
+  assert.throws(()=>check(),/invalid publisher signature/);
+  keyBox[0]--;
   ciphertext[0]++;
   assert.throws(()=>check(),/invalid publisher signature/);
 });
