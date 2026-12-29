@@ -1,10 +1,10 @@
-name: Publish LX and signed service catalog
-run-name: LX ${{ inputs.mode }} ${{ inputs.tag }}
+name: Publish LX or MyGo and signed service catalog
+run-name: Service ${{ inputs.mode }} ${{ inputs.tag }}
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Immutable private LX tag
+        description: Immutable private LX or MyGo service tag
         required: true
         type: string
       revision:
@@ -15,9 +15,13 @@ on:
         required: true
         type: choice
         options: [check, publish, renew]
+        default: check
 permissions:
   contents: read
-concurrency: lx-service
+concurrency: lx-service # Both services append to the same catalog.
+env:
+  TAG: ${{ inputs.tag }}
+  SOURCE: ${{ inputs.revision }}
 jobs:
   build:
     if: inputs.mode != 'renew' && github.ref == 'refs/heads/main' && github.repository == 'ca-x/yunn-plugins-releases'
@@ -27,38 +31,64 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
-    env:
-      TAG: ${{ inputs.tag }}
-      SOURCE: ${{ inputs.revision }}
     steps:
-      - run: |
-          [[ "$TAG" =~ ^lx-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+      - &identity
+        name: Validate service tag and source revision
+        run: |
+          [[ "$TAG" =~ ^(lx|mygo)-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          version=${TAG#*-v}
+          IFS=. read -ra parts <<< "$version"
+          for part in "${parts[@]}"; do
+            [[ "$part" =~ ^(0|[1-9][0-9]{0,9})$ ]]
+            (( part <= 4294967295 ))
+          done
+          echo "SLUG=${TAG%-v*}" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/service-release"
+          echo "RELEASE_DIR=$RUNNER_TEMP/service-release" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: ca-x/yunn-plugins
           ref: refs/tags/${{ inputs.tag }}
           ssh-key: ${{ secrets.SRC_DEPLOY_KEY }}
           persist-credentials: false
+          # Cargo needs every workspace member and the shared src/sandbox.rs.
           sparse-checkout: services
-      - name: Verify source and build only LX against Debian bookworm
+      - name: Verify source and build the selected service against Debian bookworm
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
           cd services
-          test "$(jq -r .version lx/manifest.json)" = "${TAG#lx-v}"
-          test "$(jq -r .id lx/manifest.json)" = tech.yunn.lx
-          docker run --rm -v "$PWD:/work" -w /work rust:1.100-bookworm \
-            sh -ec 'cargo test --release --locked -p lx && cargo build --locked --release -p lx' > /dev/null 2>&1
-          mkdir -p staging/lx
-          install -m755 target/release/lx staging/worker
+          jq -e --arg id "tech.yunn.$SLUG" --arg v "$VERSION" '.id==$id and .version==$v' "$SLUG/manifest.json"
+          test -s "$SLUG/rquickjs.txt"
+          test "$(stat -c %s "$SLUG/manifest.json")" -le 32768
+          docker run --rm -v "$PWD:/work" -w /work -e PACKAGE="$SLUG@$VERSION" rust:1.100-bookworm \
+            sh -ec 'cargo test --release --locked -p "$PACKAGE" && cargo build --locked --release -p "$PACKAGE"' > /dev/null 2>&1
+          mkdir staging "staging/$SLUG"
+          test -s "target/release/$SLUG"
+          test "$(stat -c %s "target/release/$SLUG")" -le 67108864
+          install -m755 "target/release/$SLUG" staging/worker
           cp README.md pack.mjs staging/
-          cp lx/{manifest.json,rquickjs.txt} staging/lx/
+          cp "$SLUG"/{manifest.json,rquickjs.txt} "staging/$SLUG/"
           printf '%s\n' "$SOURCE" > staging/REVISION
-          tar -czf "../$TAG-linux-$(uname -m).tar.gz" -C staging .
+          tar -czf "$RELEASE_DIR/$TAG-linux-$(uname -m).tar.gz" -C staging .
+      - &verify
+        name: Verify package layout, manifest and source revision
+        run: |
+          set -euo pipefail
+          cd "$RELEASE_DIR"
+          if [[ "$SLUG" == lx ]]; then name='洛雪 · LX'; else name='MyGo Music'; fi
+          for file in "$TAG"-linux-*.tar.gz; do
+            test "$(stat -c %s "$file")" -le 4194304
+            test "$(tar -xOf "$file" ./REVISION)" = "$SOURCE"
+            tar -tf "$file" ./worker ./README.md ./pack.mjs "./$SLUG/rquickjs.txt" > /dev/null
+            tar -xOf "$file" "./$SLUG/manifest.json" | jq -e --arg id "tech.yunn.$SLUG" --arg v "$VERSION" --arg name "$name" \
+              '.id==$id and .version==$v and .name==$name and .protocol==2'
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: lx-${{ matrix.runner }}
-          path: lx-v*-linux-*.tar.gz
+          name: ${{ inputs.tag }}-${{ matrix.runner }}
+          path: ${{ env.RELEASE_DIR }}/${{ inputs.tag }}-linux-*.tar.gz
           if-no-files-found: error
           retention-days: 3
   publish:
@@ -72,19 +102,25 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: lx-*
+          pattern: ${{ inputs.tag }}-*
           merge-multiple: true
       - id: release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
         run: |
           sha256sum "$TAG"-linux-{aarch64,x86_64}.tar.gz > SHA256SUMS
           echo "sums=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          if [[ "$TAG" == lx-v* ]]; then
+            title=LX
+            notes='Core ≥ 0.3.44，授权槽 5001。支持分步配置、批量脚本地址和 GitHub 正式版更新，无内置音源。'
+          else
+            title='MyGo Music'
+            notes='Core ≥ 0.3.49，授权槽 5001。仅导入可信插件，播放域名需另行批准。'
+          fi
           gh release create "$TAG" --target "$GITHUB_SHA" --latest=false \
-            --title "LX ${TAG#lx-v} · Core V2" \
-            --notes 'Core ≥ 0.3.44，授权槽 5001。支持分步配置、批量脚本地址和 GitHub 正式版更新，无内置音源。经独立签发后可从韵声插件市场安装。' \
+            --title "$title ${TAG#*-v} · Core V2" \
+            --notes "${notes}经独立签发后可从韵声插件市场安装。" \
             SHA256SUMS "$TAG"-linux-{aarch64,x86_64}.tar.gz
   catalog:
     needs: publish
@@ -99,10 +135,9 @@ jobs:
       contents: write
       actions: read
     env:
-      TAG: ${{ inputs.tag }}
-      SOURCE: ${{ inputs.revision }}
       MODE: ${{ inputs.mode }}
     steps:
+      - *identity
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: main
@@ -111,10 +146,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^lx-v[0-9]+\.[0-9]+\.[0-9]+$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
-          RELEASE_DIR="$RUNNER_TEMP/lx-release"
-          echo "RELEASE_DIR=$RELEASE_DIR" >> "$GITHUB_ENV"
-          mkdir "$RELEASE_DIR"
           gh release download "$TAG" -D "$RELEASE_DIR" -p SHA256SUMS -p "$TAG-linux-*.tar.gz"
           echo "ISSUED=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)" >> "$GITHUB_ENV"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
@@ -123,11 +154,7 @@ jobs:
             digest=$(jq -er --arg f "$file" '.assets[]|select(.name==$f)|.digest' "$RUNNER_TEMP/release.json")
             test "sha256:$(sha256sum "$file" | cut -d' ' -f1)" = "$digest"
           done
-          for arch in aarch64 x86_64; do
-            file="$TAG-linux-$arch.tar.gz"
-            test "$(tar -xOf "$file" ./REVISION)" = "$SOURCE"
-            tar -xOf "$file" ./lx/manifest.json | jq -e --arg v "${TAG#lx-v}" '.id=="tech.yunn.lx" and .version==$v'
-          done
+      - *verify
       - name: Sign verified catalog only
         env:
           SERVICES_SIGNING_KEY: ${{ secrets.SERVICES_SIGNING_KEY }}
