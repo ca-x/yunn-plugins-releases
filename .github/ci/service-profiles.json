@@ -22,6 +22,22 @@
     "lyrics": true,
     "notes": "可匿名使用或在插件设置中扫码登录。按来源选择是否自动允许播放域名。仅播放平台明确授权的整曲，不支持试听或 DRM。"
   },
+  "lyrics": {
+    "market": true,
+    "name": "附加歌词源 / Additional lyric sources",
+    "notice": "README.md",
+    "core": "0.3.54",
+    "lyricSearch": {
+      "version": 1,
+      "sources": [
+        {"key": "netease", "label": ["网易云音乐", "NetEase Cloud Music"], "hosts": ["music.163.com"]},
+        {"key": "qq", "label": ["QQ 音乐", "QQ Music"], "hosts": ["c.y.qq.com", "u.y.qq.com"]},
+        {"key": "kuwo", "label": ["酷我音乐", "Kuwo Music"], "hosts": ["search.kuwo.cn", "www.kuwo.cn"]},
+        {"key": "kugou", "label": ["酷狗音乐", "Kugou Music"], "hosts": ["songsearch.kugou.com", "krcs.kugou.com", "lyrics.kugou.com"]}
+      ]
+    },
+    "notes": "仅用于搜索歌词候选，不提供在线音乐播放。"
+  },
   "musicnest": {
     "market": false,
     "name": "MusicNest",

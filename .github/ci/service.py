@@ -30,7 +30,7 @@ def resolve(tag, source, mode):
 
 def check_core(profile):
     # Match the Core publisher's anonymous multi-platform visibility check.
-    if not profile.get('lyrics'):
+    if not (profile.get('lyrics') or 'lyricSearch' in profile):
         return
     image = 'ghcr.io/ca-x/yunn-core:' + profile['core']
     with tempfile.TemporaryDirectory() as config:
@@ -41,11 +41,49 @@ def check_core(profile):
             f'publish both Linux architectures of {image} first')
 
 
+def valid_lyric_host(host):
+    # Exact DNS names only: no URL, wildcard, IP literal or playback policy token.
+    return (isinstance(host, str) and len(host) <= 253
+            and re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', host) is not None)
+
+
+def valid_lyric_label(text):
+    return (isinstance(text, str) and text.strip() != '' and len(text.encode('utf-8')) <= 160
+            and ' / ' not in text and not re.search(r'[\x00-\x1f\x7f-\x9f]', text))
+
+
+def check_lyric_search(search):
+    require(isinstance(search, dict) and set(search) == {'version', 'sources'}
+            and type(search['version']) is int and search['version'] == 1, 'expected lyricSearch v1')
+    sources = search['sources']
+    require(isinstance(sources, list) and 1 <= len(sources) <= 16, 'expected 1–16 lyric sources')
+    keys = {'enabled', 'lrclib', 'extra', 'auto', 'prototype', 'constructor'}
+    for source in sources:
+        require(isinstance(source, dict) and set(source) == {'key', 'label', 'hosts'}, 'invalid lyric source')
+        key, label, hosts = source['key'], source['label'], source['hosts']
+        require(isinstance(key, str) and re.fullmatch('[a-z][a-z0-9_-]{0,31}', key)
+                and key not in keys, 'invalid, reserved or duplicate lyric source key')
+        keys.add(key)
+        require(isinstance(label, list) and len(label) == 2 and all(map(valid_lyric_label, label)),
+                'expected bilingual lyric label')
+        require(isinstance(hosts, list) and 1 <= len(hosts) <= 8 and all(map(valid_lyric_host, hosts))
+                and len(set(hosts)) == len(hosts), 'invalid or duplicate lyric source hosts')
+
+
 def check_manifest(manifest, slug, number):
     profile = PROFILES[slug]
-    require(manifest['id'] == 'tech.yunn.' + slug and manifest['name'] == profile['name']
-            and manifest['version'] == number and type(manifest['protocol']) is int
+    require(isinstance(manifest, dict) and manifest.get('id') == 'tech.yunn.' + slug
+            and manifest.get('name') == profile['name'] and manifest.get('version') == number
+            and type(manifest.get('protocol')) is int
             and manifest['protocol'] == 2, 'wrong service manifest')
+    if 'lyricSearch' in profile:
+        # Standalone candidate search is not a playback service with browse.lyrics.
+        require(set(manifest) == {'id', 'name', 'version', 'protocol', 'request', 'settings', 'lyricSearch'}
+                and manifest['request'] == ['ui'] and manifest['settings'] == [], 'expected lyrics-only manifest')
+        check_lyric_search(manifest['lyricSearch'])
+        require(manifest['lyricSearch'] == profile['lyricSearch'], 'unexpected lyric sources, labels or hosts')
+        return
+    require('lyricSearch' not in manifest, 'unexpected lyricSearch on playback service')
     if not profile.get('lyrics'):
         return
     browse = manifest['browse']
@@ -105,7 +143,8 @@ def main():
     if sys.argv[1] == 'resolve':
         if mode == 'publish':
             check_core(profile)
-        notes = f"Core ≥ {profile['core']}，授权槽 5001。{profile['notes']}"
+        slot = '' if 'lyricSearch' in profile else '，授权槽 5001'
+        notes = f"Core ≥ {profile['core']}{slot}。{profile['notes']}"
         if profile['market']:
             notes += '经独立签发后可从韵声插件市场安装。'
         outputs = dict(slug=slug, version=number, notice=profile['notice'], notes=notes,

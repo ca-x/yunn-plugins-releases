@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Immutable private tag (lx, mygo, netease or musicnest template, e.g. netease-v0.1.0)
+        description: Immutable private tag (lx, mygo, netease, lyrics or musicnest template, e.g. lyrics-v0.1.0)
         required: true
         type: string
       revision:

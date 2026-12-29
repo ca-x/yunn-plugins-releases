@@ -10,13 +10,23 @@ import market
 import service
 
 SOURCE = 'a' * 40
+LYRIC_SOURCES = [
+    dict(key='netease', label=['网易云音乐', 'NetEase Cloud Music'], hosts=['music.163.com']),
+    dict(key='qq', label=['QQ 音乐', 'QQ Music'], hosts=['c.y.qq.com', 'u.y.qq.com']),
+    dict(key='kuwo', label=['酷我音乐', 'Kuwo Music'], hosts=['search.kuwo.cn', 'www.kuwo.cn']),
+    dict(key='kugou', label=['酷狗音乐', 'Kugou Music'],
+         hosts=['songsearch.kugou.com', 'krcs.kugou.com', 'lyrics.kugou.com']),
+]
+LYRICS = dict(id='tech.yunn.lyrics', name='附加歌词源 / Additional lyric sources', version='0.1.0',
+              protocol=2, request=['ui'], settings=[], lyricSearch=dict(version=1, sources=LYRIC_SOURCES))
 
 
 class ServiceTest(unittest.TestCase):
     def test_independent_tags_and_distribution(self):
         refs = []
         for slug, core, notice in [('lx', '0.3.44', 'rquickjs.txt'), ('mygo', '0.3.49', 'rquickjs.txt'),
-                                   ('netease', '0.3.52', 'README.md'), ('musicnest', '0.3.52', 'THIRD-PARTY.txt')]:
+                                   ('netease', '0.3.52', 'README.md'), ('musicnest', '0.3.52', 'THIRD-PARTY.txt'),
+                                   ('lyrics', '0.3.54', 'README.md')]:
             tag = slug + '-v0.1.0'
             refs.append(f'{SOURCE} refs/tags/{tag}')
             name, number, profile = service.resolve(tag, SOURCE, 'publish')
@@ -36,15 +46,30 @@ class ServiceTest(unittest.TestCase):
         for slug in ('lx', 'mygo'):
             service.check_core(service.PROFILES[slug])
         inspect.assert_not_called()
-        for slug in ('netease', 'musicnest'):
+        for slug, core in [('netease', '0.3.54'), ('musicnest', '0.3.52'), ('lyrics', '0.3.54')]:
             images = [{'platform': {'os': 'linux', 'architecture': arch}} for arch in ('amd64', 'arm64')]
             inspect.return_value = json.dumps({'manifests': images[:1]})
             with self.assertRaisesRegex(ValueError, 'both Linux'):
                 service.check_core(service.PROFILES[slug])
             inspect.return_value = json.dumps({'manifests': images})
             service.check_core(service.PROFILES[slug])
-            self.assertEqual(inspect.call_args.args[0], ['docker', 'manifest', 'inspect', 'ghcr.io/ca-x/yunn-core:' + ('0.3.54' if slug == 'netease' else '0.3.52')])
+            self.assertEqual(inspect.call_args.args[0], ['docker', 'manifest', 'inspect', 'ghcr.io/ca-x/yunn-core:' + core])
             self.assertIn('DOCKER_CONFIG', inspect.call_args.kwargs['env'])
+
+    @patch('service.sys.argv', ['service.py', 'resolve'])
+    def test_lyrics_market_without_playback_slot(self):
+        for tag in ('lyrics-v0.1.0', 'netease-v0.1.1'):
+            with patch('service.os.environ', dict(TAG=tag, SOURCE=SOURCE, MODE='renew')), \
+                    patch('sys.stdout', new_callable=io.StringIO) as output:
+                service.main()
+            result = dict(line.split('=', 1) for line in output.getvalue().splitlines())
+            self.assertEqual(result['market'], 'true')
+            self.assertIn('Core ≥ 0.3.54', result['notes'])
+            if tag.startswith('lyrics-'):
+                self.assertEqual(result['title'], LYRICS['name'])
+                self.assertNotIn('5001', result['notes'])
+            else:
+                self.assertIn('授权槽 5001', result['notes'])
 
     def verify(self, slug, manifest, arch='x86_64', **changes):
         # A header, not an executable. The verifier must never run the worker or pack script.
@@ -62,6 +87,64 @@ class ServiceTest(unittest.TestCase):
                     member.size = len(data)
                     archive.addfile(member, io.BytesIO(data))
             service.verify(file, arch, SOURCE, slug, '0.1.0')
+
+    def test_lyrics_packages_only_declare_ui_and_lyric_search(self):
+        for arch in service.MACHINES:
+            self.verify('lyrics', LYRICS, arch)
+        with self.assertRaises(ValueError):
+            self.verify('lyrics', LYRICS, **{'lyrics/README.md': b''})
+        for change in [dict(id='tech.yunn.netease'), dict(name='other'), dict(version='0.1.1'),
+                       dict(protocol=2.0), dict(request=['ui', 'search']), dict(settings=[{}]),
+                       dict(lyricSearch=None), dict(lyricSearch=dict(version=1, sources=[])),
+                       dict(browse={}), dict(autoHosts={}), dict(editor={}), dict(sha256='other')]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                service.check_manifest(dict(LYRICS, **change), 'lyrics', '0.1.0')
+        for field in LYRICS:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                service.check_manifest({k: v for k, v in LYRICS.items() if k != field}, 'lyrics', '0.1.0')
+        for slug in ('lx', 'mygo'):
+            manifest = dict(LYRICS, id='tech.yunn.' + slug, name=service.PROFILES[slug]['name'])
+            with self.assertRaises(ValueError):
+                service.check_manifest(manifest, slug, '0.1.0')
+
+    def test_lyrics_release_pins_four_sources_and_each_host_list(self):
+        first, *rest = LYRIC_SOURCES
+        fifth = dict(key='other', label=['其他', 'Other'], hosts=['other.example.org'])
+        for sources in [rest, LYRIC_SOURCES + [fifth], [dict(first, key='other'), *rest],
+                        [dict(first, label=rest[0]['label']), *rest],
+                        [dict(first, hosts=rest[0]['hosts']), *rest],
+                        [dict(first, hosts=first['hosts'] + fifth['hosts']), *rest],
+                        [first, dict(rest[0], hosts=rest[0]['hosts'][:1]), *rest[1:]]]:
+            search = dict(version=1, sources=sources)
+            service.check_lyric_search(search)  # Valid protocol, not this release's approved sources.
+            with self.subTest(sources=sources), self.assertRaisesRegex(ValueError, 'unexpected lyric sources'):
+                self.verify('lyrics', dict(LYRICS, lyricSearch=search))
+
+    def test_lyric_search_bounds_and_exact_fields(self):
+        sources = [dict(LYRIC_SOURCES[0], key=f'source_{i}-a'.ljust(32, 'x'),
+                        hosts=[f'host{j}.s{i}.example.org' for j in range(8)]) for i in range(16)]
+        service.check_lyric_search(dict(version=1, sources=sources))
+        for change in [dict(version=True), dict(version=1.0), dict(version=2), dict(extra=True),
+                       dict(sources=[]), dict(sources={}), dict(sources=[None]),
+                       dict(sources=sources + [LYRIC_SOURCES[0]]), dict(sources=[LYRIC_SOURCES[0]] * 2)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                service.check_lyric_search(dict(LYRICS['lyricSearch'], **change))
+
+    def test_lyric_search_rejects_invalid_sources(self):
+        keys = ['', 'x' * 33, 'X', 'aB', '1a', '_a', 'a.b', '中', 'enabled', 'lrclib',
+                'extra', 'auto', 'prototype', 'constructor', None]
+        labels = ['Name', ['中'], ['中', 'en', 'other'], [' ', 'en'], ['中', ''], ['中', 1],
+                  ['中' * 54, 'en'], ['中', 'a / b'], ['中', 'a\nb']]
+        hosts = [[], 'music.163.com', [None], ['a.example.org'] * 2, [f'h{i}.example.org' for i in range(9)]]
+        hosts.extend([host] for host in ['*.example.org', 'https://example.org', 'host/path.org',
+                                         'host.org:443', 'host.org.', 'Example.org', '127.0.0.1', 'localhost',
+                                         'a..org', 'a-.org', '-a.org', 'a_b.org', 'a' * 64 + '.org',
+                                         ('a' * 63 + '.') * 4 + 'org'])
+        for field, values in [('key', keys), ('label', labels), ('hosts', hosts), ('extra', [True])]:
+            for value in values:
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    source = dict(LYRIC_SOURCES[0], **{field: value})
+                    service.check_lyric_search(dict(version=1, sources=[source]))
 
     def test_native_packages_and_unbound_template(self):
         for slug in ('lx', 'mygo', 'netease', 'musicnest'):

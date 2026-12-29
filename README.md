@@ -41,24 +41,29 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 
 本地检查：`actionlint` 和 `python3 -B -m unittest discover -s .github/ci -v`。发行使用 GitHub 托管 Linux 环境的 Git、GitHub CLI、Python 3、OpenSSL 3、Rust/Cargo 和 Node.js，使用固定提交的 `actions/checkout`（MIT）；不向插件包添加运行时依赖。
 
-## V2 在线音源
+## V2 服务：在线音源与附加歌词源
 
-服务插件按 `插件名-vX.Y.Z` 独立发版，v1 定时任务会跳过这些标签，服务发布不改变 Latest。要求 Linux x86_64 / aarch64 和旗舰版槽位 5001。
+服务插件按 `插件名-vX.Y.Z` 独立发版，v1 定时任务会跳过这些标签，服务发布不改变 Latest。支持 Linux x86_64 / aarch64。在线音源需要旗舰版槽位 5001；**附加歌词源不需要该槽位**。
 
 | 源码标签 | 插件 ID | 最低 Core | 分发方式 |
 | --- | --- | --- | --- |
 | `lx-v*` | `tech.yunn.lx` | 0.3.44 | 官方市场 · 洛雪 · LX |
 | `mygo-v*` | `tech.yunn.mygo` | 0.3.49 | 官方市场 · MyGo Music；离线打包加 `--mygo` |
 | `netease-v*` | `tech.yunn.netease` | 0.1.1 需 0.3.54；0.1.0 需 0.3.52 | 官方市场 · 网易云音乐 / NetEase Cloud Music |
+| `lyrics-v*` | `tech.yunn.lyrics` | 0.3.54 | 官方市场 · 附加歌词源 / Additional lyric sources；离线打包加 `--lyrics` |
 | `musicnest-v*` | `tech.yunn.musicnest` | 0.3.52 | **仅通用发行模板，部署者签署，不进官方市场** |
+
+**附加歌词源 0.1.0** 可从网易云音乐、QQ 音乐、酷我音乐和酷狗音乐搜索曲库歌曲的歌词候选，不提供音频播放，也不需要安装网易云音乐播放插件。安装不等于授权。管理员需在 Core 的资料维护设置中允许联网和歌词查询，启用「附加歌词源」，再逐个选择来源。Core 将歌名、艺人和时长交给插件，搜索词可能发送到所选平台。来源的域名集合变化后须重新确认。
+
+`lyrics-v0.1.0` 包内的说明和许可见 `lyrics/README.md`。离线打包时 `--lyrics` 不接收域名或 `--no-lyrics`。发行清单使用协议 2、`request: ["ui"]`、空 `settings` 和 [歌词检索协议 `lyricSearch` v1](docs/lyric-search-v1.md)，不得声明 `browse`、`editor` 或 `autoHosts`。CI 除检查通用协议外，还会逐项核对[发行配置](.github/ci/service-profiles.json)中四个来源的键、双语名称和精确域名列表。
 
 **网易云音乐 0.1.1** 可匿名使用，也可由管理员在插件设置中扫码登录。启用前核对并允许播放域名（可按音源自动批准固定的 1 个 API 和 5 个媒体域名）。登录状态仅存 Core 内存，最多 24 小时；共享该来源的用户可按平台当次授权播放。登录不保证可播，不支持试听或 DRM。包内的 `netease/README.md` 包含许可和配置说明。
 
 **MusicNest** 的 `browse.hosts` 和 `host` 选项均留空，模板不能直接安装。下载匹配架构的 Release，核对 `SHA256SUMS`、`REVISION` 和包内说明后，由部署者在解压目录执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --musicnest library.example.org`。示例域名须替换为唯一获授权的 HTTPS 反代域名，反代只允许获授权 Core 访问。使用仓库外、权限 0600 的部署者 Ed25519 私钥；变更域名须重新签署。服务许可见 `musicnest/THIRD-PARTY.txt`。工作流不接收域名或部署者密钥。
 
-在本仓库 `main` 手动运行 [service.yml](https://github.com/ca-x/yunn-plugins-releases/actions/workflows/service.yml)，填写私有源码 `tag`（如 `netease-v0.1.1`）及其对应的完整 40 位提交 `revision`：
+在本仓库 `main` 手动运行 [service.yml](https://github.com/ca-x/yunn-plugins-releases/actions/workflows/service.yml)，填写私有源码 `tag`（如 `lyrics-v0.1.0` 或 `netease-v0.1.1`）及其对应的完整 40 位提交 `revision`：
 
-1. 先跑 `check`。仅测试、构建并检查双架构 worker、清单、许可、打包工具和源码提交，不创建 Release 或签发目录。两款新插件均要求 `browse.lyrics: true`，不得使用离线兼容选项 `--no-lyrics` 构建市场包。
+1. 先跑 `check`。用 `rust:1.100-bookworm` 和锁定依赖测试、构建双架构 worker，检查清单、许可、打包工具和源码提交，不创建 Release 或签发目录。网易云音乐和 MusicNest 的 `browse.lyrics: true` 只表示可为该音源的曲目返回歌词，与独立的 `lyricSearch` 不同。不得使用离线兼容选项 `--no-lyrics` 构建市场包。
 2. 核对结果后使用相同输入跑 `publish`。先匿名检查对应最低版本的 Core 镜像已公开 Linux amd64、arm64 双架构，再重新构建、校验并创建独立 Release。MusicNest 到此结束；其余服务须通过下述独立签发才在市场生效。
 3. `renew` 仅供市场插件续期；MusicNest 会在进入签名环境前被拒绝。
 
@@ -70,11 +75,11 @@ python3 -B -m unittest discover -s .github/ci -p test_service.py -v
 node --test .github/scripts/catalog.test.mjs
 ```
 
-## 原生音源目录（独立签发）
+## 原生服务目录（独立签发）
 
 Core ≥ 0.3.45 使用[自动更新的签名目录](services-v2.json)，收录 [LX 正式版](https://github.com/ca-x/yunn-plugins-releases/releases?q=lx-v)。重新导入 JS 并启用后可直接选平台搜索，不再导入歌单。播放需另行批准域名。安装 [MyGo Music](https://github.com/ca-x/yunn-plugins-releases/releases?q=mygo-v) 前须升级至 Core ≥ 0.3.49；旧版即使看到条目也无法识别新清单。
 
-**请先将 Core 升到 0.3.54 或更高版本再安装网易云音乐 0.1.1。Core 0.3.52–0.3.53 只接受 0.1.0。** Core 0.3.45–0.3.51 严格校验 `yunn.services.v1`，条目只能含 `id`、`name`、`slug`、`version`、`digests`。增加 `min_version` 会导致整份目录被拒绝。最低版本只用于发行检查和说明，`lyrics` 只在包内清单声明。旧 Core 仍可刷新目录、安装兼容插件，也可能看到网易云音乐，但会在验包时拒绝不认识的 `browse.lyrics`。
+**安装附加歌词源 0.1.0 或网易云音乐 0.1.1 前，请先将 Core 升到 0.3.54 或更高版本。** Core 0.3.52–0.3.53 只接受网易云音乐 0.1.0，不支持附加歌词源。Core 0.3.45–0.3.51 严格校验 `yunn.services.v1`，条目只能含 `id`、`name`、`slug`、`version`、`digests`。增加 `min_version` 会导致整份目录被拒绝。最低版本只用于发行检查和说明，`browse.lyrics` 和 `lyricSearch` 只在包内清单声明。旧 Core 可刷新目录、安装兼容插件，但会在验包时拒绝不认识的能力。
 
 Core 0.3.44 内置[服务公钥](services.pub)与首份[签名目录](services.json)。修订 1 收录 [LX 1.1.0](https://github.com/ca-x/yunn-plugins-releases/releases/tag/lx-v1.1.0)（Linux x86_64、aarch64），保留 1.0.0 供重启验包，2027-12-28 00:00 UTC 到期。管理员在官方市场选择「在线音源 → 检查音源插件更新」，确认后再安装。需旗舰版槽位 5001，升级后重新导入并审批来源。包内没有音源。
 

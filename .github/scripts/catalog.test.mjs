@@ -74,6 +74,19 @@ test('NetEase 0.1.0 appends a legacy-compatible offer without changing LX or MyG
   assert.equal(run('lx-v1.2.3').items.at(-1).name, '洛雪 · LX');
 });
 
+test('lyrics keeps the legacy offer shape and is independent of NetEase playback', t => {
+  const {run} = fixture(t);
+  const previous = run('netease-v0.1.1');
+  const tag = 'lyrics-v0.1.0';
+  const next = run(tag);
+  assert.deepEqual(next.items.slice(0, -1), previous.items);
+  assert.deepEqual(next.items.at(-1), {
+    id: 'tech.yunn.lyrics', name: '附加歌词源 / Additional lyric sources', slug: 'lyrics', version: '0.1.0',
+    digests: { aarch64: sha('testaarch64'), x86_64: sha('testx86_64') }
+  });
+  assert.deepEqual(run(tag, 'renew', {delay: 60}).items, next.items);
+});
+
 test('renew is idempotent, per service and pinned to both original digests', t => {
   const {run} = fixture(t);
   const published = run(netease);
