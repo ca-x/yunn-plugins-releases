@@ -1,48 +1,40 @@
 name: Publish signed effects index
-run-name: Effects index ${{ inputs.mode }} ${{ inputs.tag }}
 on:
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing signed pack release (effects-vX.Y.Z)
-        type: string
-        required: true
-      sha256:
-        description: Expected SHA-256 of yunn.effects.yne
-        type: string
-        required: true
-      mode:
-        type: choice
-        options: [publish, renew]
-        required: true
-        default: publish
+  # Also handles missed events, bot-created releases and expiry renewal.
+  schedule:
+    - cron: '41 3 * * *'
 permissions:
   contents: read
-concurrency: lx-service
 jobs:
   catalog:
     if: github.ref == 'refs/heads/main' && github.repository == 'ca-x/yunn-plugins-releases'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: service-signing
+    concurrency: lx-service
     permissions:
       contents: write
       actions: read
-    env:
-      TAG: ${{ inputs.tag }}
-      MODE: ${{ inputs.mode }}
-      EXPECTED_SHA256: ${{ inputs.sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
       - run: node --test .github/scripts/effects.test.mjs
-      - name: Check public attachment, digest, publisher signature and revision
+      - name: Find the latest stable effects release across all pages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ $TAG =~ ^effects-v[0-9]+\.[0-9]+\.[0-9]+$ && $EXPECTED_SHA256 =~ ^[a-f0-9]{64}$ ]]
-          GH_DIGEST=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'select(.draft==false and .prerelease==false) | .assets[] | select(.name=="yunn.effects.yne" and .size<=98304) | .digest')
-          test "$GH_DIGEST" = "sha256:$EXPECTED_SHA256"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name|startswith("effects-v")) | {tag_name,draft,prerelease,assets:[.assets[]|{name,size,digest,state}]}' \
+            | jq -s . | node .github/scripts/effects.mjs --select >> "$GITHUB_ENV"
+      - name: Check public attachments, digest, publisher signature and revision
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
           export RELEASE_DIR="$RUNNER_TEMP/pack"
           ISSUED=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           export ISSUED
@@ -50,11 +42,13 @@ jobs:
           node .github/scripts/effects.mjs
           echo "ISSUED=$ISSUED" >> "$GITHUB_ENV"
           echo "RELEASE_DIR=$RELEASE_DIR" >> "$GITHUB_ENV"
-      - name: Sign verified index only
+      - name: Sign verified index only when changed
+        if: steps.verify.outputs.changed == 'true'
         env:
           SERVICES_SIGNING_KEY: ${{ secrets.SERVICES_SIGNING_KEY }}
         run: node .github/scripts/effects.mjs --sign
       - name: Publish without overwriting concurrent updates
+        if: steps.verify.outputs.changed == 'true'
         run: |
           git add effects-v1.json
           git diff --cached --quiet && exit 0

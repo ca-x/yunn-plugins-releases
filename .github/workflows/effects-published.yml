@@ -1,0 +1,18 @@
+name: Notify effects marketplace
+on:
+  release:
+    types: [published]
+permissions: {}
+jobs:
+  notify:
+    if: github.repository == 'ca-x/yunn-plugins-releases' && !github.event.release.prerelease && startsWith(github.event.release.tag_name, 'effects-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      # A release event runs on a tag. Never check out the tag or sign there.
+      - name: Reconcile on the main branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run effects.yml --repo "$GITHUB_REPOSITORY" --ref main

@@ -25,7 +25,7 @@
 - 手动安装（Core ≥ 0.3.56）：下载 `yunn.effects.yne`，核对同页 `SHA256SUMS`，用「从本地安装」验证并安装。
 - 首次安装默认停用。到「已安装 → 韵声音效 → 设置」启用。配对的桌面端在「声音效果 → 音效」中可试听六个预设，不覆盖本机曲线。需要具备相应权益的旗舰版商店授权和 Core 联网验证，离线证书需先明确同意联网。
 
-**发布维护**：先发布 `effects-vX.Y.Z` 的签名 `.yne` 和 `SHA256SUMS`，确认商店已支持该摘要，再运行 `effects.yml`，填写标签、原始附件的 SHA-256，选择 `publish`。工作流仅校验公开附件及[发布者签名](publisher.pub)，使用[市场公钥](services.pub)对应的目录签名流程发布独立索引；不接触包密钥，不修改 `services-v2.json` 或旧附件。续期选择 `renew`，只允许保持版本、修订与摘要不变。
+**自动上架**：在商店支持该包摘要后，正式发布 `effects-vX.Y.Z`，附 `yunn.effects.yne` 和 `SHA256SUMS`。发布事件通知 `main` 的 [effects.yml](.github/workflows/effects.yml)，每日 UTC 03:41 也会对账（含机器人发布或漏掉的事件）。无需手填版本、摘要或编辑 [effects-v1.json](effects-v1.json)。工作流按版本号选最高正式版，校验 GitHub 附件摘要、校验表、[发布者签名](publisher.pub)、标签和修订号，再由独立[市场签名](services.pub)签发索引。缺包、同修订异内容或降级时保留原目录，不改旧附件、`services-v2.json` 或商店封套。不接触解密密钥。距到期不超过 30 天时自动续签，平时同版不重复提交。可在 `main` 手动运行此工作流立即对账，不需参数。
 
 ## 如何使用
 
