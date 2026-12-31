@@ -39,6 +39,8 @@ class ServiceTest(unittest.TestCase):
         for mode in ('check', 'publish', 'renew'):
             _, _, profile = service.resolve('netease-v0.2.1', SOURCE, mode)
             self.assertEqual(profile['core'], '0.3.65')
+            _, _, profile = service.resolve('netease-v0.2.2', SOURCE, mode)
+            self.assertEqual(profile['core'], '0.3.68')
 
     def test_independent_tags_and_distribution(self):
         refs = []
@@ -222,6 +224,15 @@ class ServiceTest(unittest.TestCase):
                        dict(autoHosts=None), dict(editor={}), dict(settings=[dict(key='other')])]:
             with self.assertRaises(ValueError):
                 service.check_manifest(dict(manifest, **change), slug, number)
+
+        nodes = hosts['media'] + [f'm{i}.music.126.net' for i in (703, 803, 704, 804)]
+        with self.assertRaises(ValueError):
+            service.check_manifest(dict(manifest, autoHosts=dict(hosts, media=nodes)), slug, number)
+        current = dict(manifest, version='0.2.2', autoHosts=dict(hosts, media=nodes))
+        service.check_manifest(current, slug, '0.2.2')
+        for invalid in (hosts['media'], nodes + ['m705.music.126.net'], nodes[:-1] + ['*.music.126.net']):
+            with self.assertRaises(ValueError):
+                service.check_manifest(dict(current, autoHosts=dict(hosts, media=invalid)), slug, '0.2.2')
 
     def test_reject_mismatched_metadata_and_extra_files(self):
         manifest = dict(id='tech.yunn.netease', name='网易云音乐 / NetEase Cloud Music', version='0.1.0',

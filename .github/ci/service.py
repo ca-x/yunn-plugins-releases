@@ -27,6 +27,8 @@ def resolve(tag, source, mode):
         profile = dict(profile, core='0.3.64', notes='支持云盘、喜欢的音乐及创建和收藏的歌单。管理员可单独开启个人曲库共享，默认关闭。播放仍受平台授权限制。')
     if slug == 'netease' and version(number) >= (0, 2, 1):
         profile = dict(profile, core='0.3.65', notes='先升级 Core，再更新插件。支持 v1 登录点播及平台实际返回的 MP3、FLAC 整曲，修正云盘和歌单预检误判。')
+    if slug == 'netease' and version(number) >= (0, 2, 2):
+        profile = dict(profile, core='0.3.68', notes='请先升级 Core。修正登录点播和云盘预检误判，支持更多精确媒体域名、无后缀上传及最大 128 MiB 的个人云盘原曲。仍以平台当次授权为准。')
     if slug == 'radio' and version(number) >= (0, 2, 0):
         profile = dict(profile, core='0.3.64', notes='支持多条件筛选、排序和收藏。搜索条件发送至 Radio Browser。播放需授权，HTTP 需额外启用，HLS 由 Core 中转。')
     require(mode in ('check', 'publish', 'renew'), 'invalid service mode')
@@ -125,9 +127,12 @@ def check_manifest(manifest, slug, number):
     fields = {'id', 'name', 'version', 'protocol', 'request', 'settings', 'editor', 'browse'}
     if slug == 'netease' and version('v' + number) >= (0, 1, 1):
         fields.add('autoHosts')
+        nodes = (7, 8, 10, 701, 801)
+        if version('v' + number) >= (0, 2, 2):
+            nodes += (703, 803, 704, 804)
         require(manifest.get('autoHosts') == {
             'api': ['music.163.com'],
-            'media': [f'm{i}.music.126.net' for i in (7, 8, 10, 701, 801)],
+            'media': [f'm{i}.music.126.net' for i in nodes],
         }, 'unexpected NetEase playback domains')
         require(manifest.get('editor', {}).get('messages', {}).get('account') == [
             '扫码登录网易云音乐', 'Scan to sign in to NetEase Cloud Music'
