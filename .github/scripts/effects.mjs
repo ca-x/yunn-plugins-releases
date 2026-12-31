@@ -10,9 +10,9 @@ const format = 'yunn.effects.market.v1';
 const id = 'yunn.effects';
 const filename = `${id}.yne`;
 const file = 'effects-v1.json';
-const publicKey = hex => createPublicKey({key:{kty:'OKP',crv:'Ed25519',x:Buffer.from(hex,'hex').toString('base64url')},format:'jwk'});
+export const publicKey = hex => createPublicKey({key:{kty:'OKP',crv:'Ed25519',x:Buffer.from(hex,'hex').toString('base64url')},format:'jwk'});
 
-function versionParts(version) {
+export function versionParts(version) {
   if (typeof version !== 'string' || !/^(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})$/.test(version)) return;
   const parts = version.split('.').map(Number);
   if (parts.every(n => n <= 0xffffffff)) return parts;
@@ -42,16 +42,23 @@ export function latest(releases) {
   return {tag:pick.tag_name, sha256:digest.slice(7)};
 }
 
-export function release(bytes, tag, digest, publisher) {
+export const digestOf = bytes => createHash('sha256').update(bytes).digest('hex');
+export const encode = bytes => bytes.toString('base64').replace(/=+$/, '');
+
+function decode64(text, max=96*1024) {
+  assert.equal(typeof text,'string');
+  const raw = Buffer.from(text,'base64');
+  assert(raw.length && raw.length <= max && encode(raw) === text, 'malformed binary field');
+  return raw;
+}
+
+// The issuer still sees exactly this v2 data proof, never a page or an outer
+// market signature. This parser deliberately does not recurse into bundles.
+export function sealed(bytes, publisher) {
   assert(bytes.length && bytes.length <= 96*1024);
-  assert.equal(createHash('sha256').update(bytes).digest('hex'), digest);
   const env = JSON.parse(bytes);
   assert.deepEqual(Object.keys(env).sort(), ['ciphertext','header','keyBox','nonce','signature']);
-  const decode = field => {
-    const value = Buffer.from(env[field], 'base64');
-    assert.equal(value.toString('base64').replace(/=+$/, ''), env[field]);
-    return value;
-  };
+  const decode = field => decode64(env[field]);
   const header = decode('header'), nonce = decode('nonce'), data = decode('ciphertext');
   assert(header.length <= 1024 && nonce.length === 12 && data.length > 16 && data.length <= 65552);
   const length = Buffer.alloc(4);
@@ -66,9 +73,48 @@ export function release(bytes, tag, digest, publisher) {
   const {version,revision} = JSON.parse(header);
   assert.deepEqual(JSON.parse(header), {schema:2,id,version,revision,engine:1,kid:'yunn-publisher-1'});
   assert(versionParts(version));
-  assert.equal(tag, `effects-v${version}`);
   assert(Number.isSafeInteger(revision) && revision > 0);
+  return {version,revision};
+}
+
+export function authenticated(env, key) {
+  assert.deepEqual(Object.keys(env).sort(), ['payload','signature']);
+  assert.equal(typeof env.payload,'string');
+  assert.match(env.signature,/^[a-f0-9]{128}$/);
+  assert(verify(null,Buffer.from(env.payload),key,Buffer.from(env.signature,'hex')), 'invalid market signature');
+  return JSON.parse(env.payload);
+}
+
+// The public Rust signer/validator verifies both NSH certificates and their
+// exact host contracts *before* sealing. Refresh only trusts an attested set;
+// Core verifies each extension independently again, even for local uploads.
+export function release(bytes, tag, digest, publisher, market) {
+  assert(bytes.length && bytes.length <= 96*1024);
+  assert.equal(digestOf(bytes),digest);
+  const env = JSON.parse(bytes);
+  let version,revision;
+  if (Object.hasOwn(env,'payload')) {
+    const bundle = authenticated(env,market);
+    ({version,revision} = bundle);
+    const {desktop,android,data} = bundle;
+    assert.deepEqual(bundle,{format:'yunn.effects.bundle.v1',id,version,revision,data,desktop,android});
+    assert(versionParts(version)?.every(n => n < 100000) && compare(version,'0.1.2') >= 0);
+    assert(Number.isSafeInteger(revision) && revision >= 3);
+    assert(!decode64(desktop,65536).equals(decode64(android,65536)), 'duplicate host page');
+    const original = sealed(decode64(data),publisher);
+    assert(revision >= original.revision && compare(version,original.version) >= 0, 'data newer than bundle');
+  } else {
+    ({version,revision} = sealed(bytes,publisher));
+    assert(compare(version,'0.1.1') <= 0, 'missing signed effects pages');
+  }
+  assert.equal(tag,`effects-v${version}`);
   return {format,id,version,revision,sha256:digest};
+}
+
+export function compare(left,right) {
+  const a = versionParts(left), b = versionParts(right);
+  assert(a && b);
+  return a[0]-b[0] || a[1]-b[1] || a[2]-b[2];
 }
 
 export function update(item, previous, mode, expires) {
@@ -82,9 +128,7 @@ export function update(item, previous, mode, expires) {
       if (mode !== 'renew' || expires <= oldExpiry) return previous;
     } else {
       assert(item.revision > old.revision && item.version !== old.version);
-      const a = item.version.split('.').map(BigInt), b = old.version.split('.').map(BigInt);
-      const i = a.findIndex((v,j) => v !== b[j]);
-      assert(i >= 0 && a[i] > b[i]);
+      assert(compare(item.version,old.version)>0);
     }
     expires = Math.max(expires, oldExpiry);
   } else assert.equal(mode, 'publish');
@@ -106,15 +150,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const {TAG, EXPECTED_SHA256, RELEASE_DIR, ISSUED} = process.env;
   const publisher = publicKey(readFileSync('publisher.pub','utf8').trim());
   const bytes = readFileSync(join(RELEASE_DIR, filename));
-  const item = release(bytes, TAG, EXPECTED_SHA256, publisher);
-  assert.equal(readFileSync(join(RELEASE_DIR,'SHA256SUMS'),'utf8').trim(), `${item.sha256}  ${filename}`);
   const catalogKey = publicKey(readFileSync('services.pub','utf8').trim());
-  let previous;
-  if (existsSync(file)) {
-    const {payload,signature} = JSON.parse(readFileSync(file));
-    assert(verify(null,Buffer.from(payload),catalogKey,Buffer.from(signature,'hex')));
-    previous = JSON.parse(payload);
-  }
+  const item = release(bytes, TAG, EXPECTED_SHA256, publisher, catalogKey);
+  assert.equal(readFileSync(join(RELEASE_DIR,'SHA256SUMS'),'utf8').trim(), `${item.sha256}  ${filename}`);
+  const previous = existsSync(file) ? authenticated(JSON.parse(readFileSync(file)),catalogKey) : undefined;
   const next = reconcile(item, previous, Date.parse(ISSUED)/1000);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `changed=${next !== previous}\n`);
   if (next !== previous && process.argv[2] === '--sign') {

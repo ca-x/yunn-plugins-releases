@@ -19,7 +19,12 @@ mod signing;
 #[cfg(test)]
 mod tests;
 
-const SERVICES: [&str; 5] = ["netease", "lx", "mygo", "musicnest", "radio"];
+// Keep `dev SERVICES OUT` compatible with the original five-service checkout.
+// Lyrics, lyric styles and the separately released effects page are opt-in.
+const DEFAULT_SERVICES: [&str; 5] = ["netease", "lx", "mygo", "musicnest", "radio"];
+const LYRICS: &str = "lyrics";
+const LYRIC_STYLES: &str = "lyricstyles";
+const EFFECTS: &str = "effects";
 const HOSTS: [(&str, &str); 2] = [
     ("desktop.nshpkg", "tech.yunn.desktop"),
     ("android.nshpkg", "tech.yunn.android"),
@@ -33,19 +38,37 @@ fn pinned_root() -> Result<PublicKey> {
     Ok(PublicKey::from_base64(&STANDARD.encode(key))?)
 }
 
+fn dev_root(file: &Path) -> Result<PublicKey> {
+    let bytes = read(file, 128)?;
+    Ok(PublicKey::from_base64(std::str::from_utf8(&bytes)?)?)
+}
+
+fn supported(slug: &str) -> bool {
+    DEFAULT_SERVICES.contains(&slug) || matches!(slug, LYRICS | LYRIC_STYLES | EFFECTS)
+}
+
 /// Base 100,000 preserves semantic version ordering. Offset by one so even
 /// 0.0.0 has a positive build; 100,000³ is below `Number.MAX_SAFE_INTEGER`.
 fn app(slug: &str, version: &str) -> Result<App> {
-    ensure!(SERVICES.contains(&slug), "unsupported service");
+    ensure!(supported(slug), "unsupported page");
     let mut parts = version.split('.');
-    let mut build = 0;
-    for _ in 0..3 {
+    let mut components = [0; 3];
+    for component in &mut components {
         let part = parts.next().context("expected X.Y.Z")?;
         let n: u64 = part.parse()?;
         ensure!(n < 100_000 && n.to_string() == part, "invalid version");
-        build = build * 100_000 + n;
+        *component = n;
     }
     ensure!(parts.next().is_none(), "expected X.Y.Z");
+    ensure!(
+        slug != LYRICS || components >= [0, 1, 1],
+        "lyrics pages require version 0.1.1 or newer"
+    );
+    ensure!(
+        slug != LYRIC_STYLES || components >= [0, 1, 0],
+        "lyricstyles pages require version 0.1.0 or newer"
+    );
+    let build = components.into_iter().fold(0, |b, n| b * 100_000 + n);
     Ok(App {
         id: format!("tech.yunn.{slug}.page"),
         name: slug.to_owned(),
@@ -75,9 +98,27 @@ fn extension(host: &str) -> Extension {
     Extension::new(host, ApiVersion::new(1, 0))
 }
 
+fn verify(dir: &Path, expected: &App, root: PublicKey) -> Result<()> {
+    verified_module(dir, expected, root).map(drop)
+}
+
 /// Mirror `plugins/native_page.rs` and require one identical compiled module and
 /// one ephemeral signing key across hosts. Never evaluate the verified source.
-fn verify(dir: &Path, expected: &App, root: PublicKey) -> Result<()> {
+fn verified_module(dir: &Path, expected: &App, root: PublicKey) -> Result<String> {
+    // A lyric styles payload consists solely of the two host packages below.
+    if expected.name == LYRIC_STYLES {
+        ensure!(
+            dir.symlink_metadata()?.is_dir(),
+            "expected a page directory"
+        );
+        for entry in fs::read_dir(dir)? {
+            let name = entry?.file_name();
+            ensure!(
+                HOSTS.iter().any(|(file, _)| name == *file),
+                "expected only the desktop and Android lyric styles pages"
+            );
+        }
+    }
     let mut trust = TrustStore::new();
     trust.add_root(root);
     let mut first = None;
@@ -129,6 +170,10 @@ fn verify(dir: &Path, expected: &App, root: PublicKey) -> Result<()> {
             cert["apps"] == json!([expected.id]) && end.checked_sub(start) == Some(WINDOW),
             "unexpected certificate scope"
         );
+        ensure!(
+            cert["key"] != root.to_base64(),
+            "expected a delegated page key"
+        );
         let module = (cert, page.source);
         if let Some(other) = &first {
             ensure!(*other == module, "mismatched host packages");
@@ -136,7 +181,7 @@ fn verify(dir: &Path, expected: &App, root: PublicKey) -> Result<()> {
             first = Some(module);
         }
     }
-    Ok(())
+    Ok(first.context("missing host packages")?.1)
 }
 
 fn package(dir: &Path, app: &App, source: &str, root: &SecretKey) -> Result<()> {
@@ -182,28 +227,32 @@ fn main() -> Result<()> {
     match (cmd.as_str(), args) {
         ("verify", [slug, version, dir, roots @ ..]) if roots.len() <= 1 => {
             let root = if let Some(file) = roots.first() {
-                PublicKey::from_base64(std::str::from_utf8(&read(Path::new(file), 128)?)?)?
+                dev_root(Path::new(file))?
             } else {
                 pinned_root()?
             };
             verify(Path::new(dir), &app(slug, version)?, root)
         }
         #[cfg(feature = "compiler")]
-        ("compile", [services, slug, version, file]) => {
-            compiler::compile(Path::new(services), slug, version, Path::new(file))
+        ("compile", [base, slug, version, file]) => {
+            compiler::compile(Path::new(base), slug, version, Path::new(file))
         }
         #[cfg(feature = "compiler")]
-        ("dev", [services, out, slugs @ ..]) if slugs.len() <= 1 => compiler::dev(
-            Path::new(services),
+        ("dev", [base, out, slugs @ ..]) if slugs.len() <= 1 => compiler::dev(
+            Path::new(base),
             Path::new(out),
             slugs.first().map(String::as_str),
         ),
+        #[cfg(not(feature = "compiler"))]
+        ("prepare-effects", [version, candidate, file]) => {
+            signing::prepare_effects(version, Path::new(candidate), Path::new(file))
+        }
         #[cfg(not(feature = "compiler"))]
         ("sign", [slug, version, file, out]) => {
             signing::sign(slug, version, Path::new(file), Path::new(out))
         }
         _ => bail!(
-            "verify SLUG VERSION DIR [ROOT.pub] | compile SERVICES SLUG VERSION PAGE.js | dev SERVICES OUT [SLUG] | sign SLUG VERSION PAGE.js OUT (signer only)"
+            "verify SLUG VERSION DIR [ROOT.pub] | compile BASE SLUG VERSION PAGE.js | dev BASE OUT [SLUG] (defaults to five playback services; dev SERVICES OUT lyrics | dev SERVICES OUT lyricstyles | dev REPO OUT effects) | prepare-effects VERSION CANDIDATE PAGE.js | sign SLUG VERSION PAGE.js OUT (signer only)"
         ),
     }
 }

@@ -1,33 +1,163 @@
 //! Single-module compiler and disposable local builds. No access to CI keys.
-use crate::{MAX_RAW, SERVICES, app, package, read, stage};
+use crate::{
+    DEFAULT_SERVICES, EFFECTS, LYRIC_STYLES, LYRICS, MAX_RAW, app, package, read, stage, supported,
+};
 use anyhow::{Context, Result, ensure};
 use nsh_package::{App, SecretKey};
 use oxc::{allocator::Allocator, parser::Parser, span::SourceType};
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{fs, io::Write as _, path::Path};
 
-fn module(services: &Path, slug: &str) -> Result<(App, String)> {
-    ensure!(SERVICES.contains(&slug), "unsupported service");
-    let service = services.join(slug);
-    let native = service.join("native");
-    for dir in [services, &service, &native] {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EffectsManifest<'a> {
+    id: &'a str,
+    version: &'a str,
+    revision: u64,
+    data_tag: &'a str,
+    data_sha256: &'a str,
+}
+
+// Data releases use the catalog's canonical u32 components, independently of
+// the narrower page version range needed for the monotonic NSH build number.
+fn valid_data_tag(tag: &str) -> bool {
+    let Some(version) = tag
+        .strip_prefix("effects-v")
+        .or_else(|| tag.strip_prefix("effects-data-v"))
+    else {
+        return false;
+    };
+    let mut parts = version.split('.');
+    (0..3).all(|_| {
+        parts
+            .next()
+            .is_some_and(|part| part.parse::<u32>().is_ok_and(|n| n.to_string() == part))
+    }) && parts.next().is_none()
+}
+
+fn effects_page(native: &Path) -> Result<App> {
+    let raw = read(&native.join("manifest.json"), 32768)?;
+    // Serde also accepts positional structs. Require a named object and avoid
+    // echoing private field names or values in deserialization diagnostics.
+    ensure!(
+        raw.trim_ascii_start().starts_with(b"{"),
+        "expected effects object"
+    );
+    let manifest: EffectsManifest<'_> = serde_json::from_slice(&raw)
+        .ok()
+        .context("cannot decode effects manifest")?;
+    ensure!(
+        manifest.id == "tech.yunn.effects"
+            && (3..=9_007_199_254_740_991).contains(&manifest.revision)
+            && valid_data_tag(manifest.data_tag)
+            && manifest.data_sha256.len() == 64
+            && manifest
+                .data_sha256
+                .bytes()
+                .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')),
+        "unexpected effects manifest"
+    );
+    app(EFFECTS, manifest.version)
+}
+
+// No worker or additional capabilities. Decode the original bytes (not a
+// reserialized Value) so duplicate fields at either level are also rejected.
+fn lyric_styles_page(raw: &[u8]) -> Result<App> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Styles {
+        version: u8,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Manifest {
+        id: String,
+        name: String,
+        version: String,
+        protocol: u8,
+        request: Vec<String>,
+        settings: Vec<()>,
+        lyric_styles: Styles,
+    }
+
+    let manifest: Manifest = serde_json::from_slice(raw)
+        .ok()
+        .context("cannot decode lyricstyles manifest")?;
+    ensure!(
+        manifest.id == "tech.yunn.lyricstyles"
+            && manifest.name == "歌词效果 / Lyric styles"
+            && manifest.protocol == 2
+            && manifest.request == ["ui"]
+            && manifest.settings.is_empty()
+            && manifest.lyric_styles.version == 1,
+        "expected a page-only lyricStyles v1 service"
+    );
+    app(LYRIC_STYLES, &manifest.version)
+}
+
+fn service_page(service: &Path, slug: &str) -> Result<App> {
+    let raw = read(&service.join("manifest.json"), 32768)?;
+    let manifest: Value = serde_json::from_slice(&raw)?;
+    if slug == LYRIC_STYLES {
+        // Serde structs also accept positional arrays. Require named objects.
+        ensure!(
+            manifest["lyricStyles"].is_object(),
+            "expected lyricStyles object"
+        );
+        return lyric_styles_page(&raw);
+    }
+    ensure!(
+        manifest["id"] == format!("tech.yunn.{slug}")
+            && manifest["protocol"] == 2
+            && manifest.get("lyricStyles").is_none()
+            && manifest.get("native").is_none(),
+        "unexpected service manifest"
+    );
+    if slug == LYRICS {
+        // `lyricSearch` is a worker capability, not an NSH permission. The
+        // service release policy separately pins the exact sources and hosts.
+        let search = &manifest["lyricSearch"];
+        ensure!(
+            search["version"] == 1
+                && search["sources"].as_array().is_some_and(|sources| {
+                    (1..=16).contains(&sources.len()) && sources.iter().all(Value::is_object)
+                })
+                && manifest["request"] == json!(["ui"])
+                && manifest["settings"] == json!([])
+                && ["browse", "editor", "autoHosts"]
+                    .iter()
+                    .all(|k| manifest.get(k).is_none()),
+            "expected a lyrics-only lyricSearch v1 service"
+        );
+    } else {
+        ensure!(
+            manifest["browse"].is_object() && manifest.get("lyricSearch").is_none(),
+            "expected a playback service"
+        );
+    }
+    app(
+        slug,
+        manifest["version"].as_str().context("missing version")?,
+    )
+}
+
+fn module(base: &Path, slug: &str) -> Result<(App, String)> {
+    ensure!(supported(slug), "unsupported page");
+    let source = base.join(if slug == EFFECTS { "presets" } else { slug });
+    let native = source.join("native");
+    for dir in [base, &source, &native] {
         ensure!(
             dir.symlink_metadata()?.is_dir(),
             "expected a real directory"
         );
     }
-    let manifest: Value = serde_json::from_slice(&read(&service.join("manifest.json"), 32768)?)?;
-    ensure!(
-        manifest["id"] == format!("tech.yunn.{slug}")
-            && manifest["protocol"] == 2
-            && manifest["browse"].is_object()
-            && manifest.get("native").is_none(),
-        "unexpected service manifest"
-    );
-    let page = app(
-        slug,
-        manifest["version"].as_str().context("missing version")?,
-    )?;
+    let page = if slug == EFFECTS {
+        effects_page(&native)?
+    } else {
+        service_page(&source, slug)?
+    };
     let tsx = String::from_utf8(read(&native.join("Page.tsx"), MAX_RAW)?)?;
     // Diagnostics include the private source. Do not forward them to a public log.
     let js = nsh_bundler::compile_module("Page.tsx", &tsx, &[])
@@ -54,14 +184,14 @@ fn module(services: &Path, slug: &str) -> Result<(App, String)> {
     Ok((page, js))
 }
 
-pub(super) fn compile(services: &Path, slug: &str, version: &str, file: &Path) -> Result<()> {
-    let (page, js) = module(services, slug)?;
+pub(super) fn compile(base: &Path, slug: &str, version: &str, file: &Path) -> Result<()> {
+    let (page, js) = module(base, slug)?;
     ensure!(page.version == version, "tag and manifest version differ");
     fs::File::create_new(file)?.write_all(js.as_bytes())?;
     Ok(())
 }
 
-pub(super) fn dev(services: &Path, out: &Path, slug: Option<&str>) -> Result<()> {
+pub(super) fn dev(base: &Path, out: &Path, slug: Option<&str>) -> Result<()> {
     let root = SecretKey::generate()?;
     stage(out, |dir| {
         fs::write(
@@ -70,10 +200,9 @@ pub(super) fn dev(services: &Path, out: &Path, slug: Option<&str>) -> Result<()>
         )?;
         let names = slug
             .as_ref()
-            .map_or(SERVICES.as_slice(), std::slice::from_ref);
+            .map_or(DEFAULT_SERVICES.as_slice(), std::slice::from_ref);
         for &name in names {
-            let (page, js) =
-                module(services, name).with_context(|| format!("{name} native page"))?;
+            let (page, js) = module(base, name).with_context(|| format!("{name} native page"))?;
             package(dir, &page, &js, &root)?;
         }
         Ok(())

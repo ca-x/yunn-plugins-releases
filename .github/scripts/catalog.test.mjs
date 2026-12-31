@@ -33,12 +33,13 @@ function fixture(t) {
     return JSON.parse(envelope.payload);
   }
 
-  function run(tag, mode = 'publish', { bytes = 'test', delay = 0, fail, digest } = {}) {
+  function run(tag, mode = 'publish', { bytes = 'test', delay = 0, fail, digest, identical = false } = {}) {
     const before = readFileSync(file);
     const sums = ['aarch64', 'x86_64'].map(arch => {
       const name = `${tag}-linux-${arch}.tar.gz`;
-      writeFileSync(join(cwd, name), bytes + arch);
-      return `${sha(bytes + arch)}  ${name}\n`;
+      const contents = identical ? bytes : bytes + arch;
+      writeFileSync(join(cwd, name), contents);
+      return `${sha(contents)}  ${name}\n`;
     }).join('');
     writeFileSync(join(cwd, 'SHA256SUMS'), sums);
     const result = spawnSync(process.execPath, [signer], {cwd, encoding: 'utf8', env: {
@@ -105,6 +106,40 @@ test('lyrics keeps the legacy offer shape and is independent of NetEase playback
     digests: { aarch64: sha('testaarch64'), x86_64: sha('testx86_64') }
   });
   assert.deepEqual(run(tag, 'renew', {delay: 60}).items, next.items);
+  const native = run('lyrics-v0.1.1', 'publish', {bytes: 'pair'});
+  assert.deepEqual(native.items.slice(0, -1), next.items);
+  assert.deepEqual(native.items.at(-1), {
+    ...next.items.at(-1), version: '0.1.1',
+    digests: { aarch64: sha('pairaarch64'), x86_64: sha('pairx86_64') }
+  });
+  assert.deepEqual(run('lyrics-v0.1.1', 'renew', {bytes: 'pair', delay: 120}).items, native.items);
+  run(tag, 'renew', {fail: /AssertionError/});
+});
+
+test('lyricstyles appends and renews independently with a single archive under both names', t => {
+  const {run, read} = fixture(t);
+  const previous = read(); // Neither playback updates nor a lyrics release are prerequisites.
+  const tag = 'lyricstyles-v0.1.0';
+  const pair = {identical: true, bytes: 'page-only'};
+  for (const invalid of ['0.0.9', '1.2.100000']) {
+    run(`lyricstyles-v${invalid}`, 'publish', {...pair, fail: /Invalid lyricstyles version/});
+  }
+  run(tag, 'publish', {fail: /Page-only archives must be identical/});
+  run(tag, 'renew', {...pair, fail: /AssertionError/});
+  const next = run(tag, 'publish', pair);
+  assert.deepEqual(next.items.slice(0, -1), previous.items);
+  assert.deepEqual(next.items.at(-1), {
+    id: 'tech.yunn.lyricstyles', name: '歌词效果 / Lyric styles', slug: 'lyricstyles', version: '0.1.0',
+    digests: {aarch64: sha(pair.bytes), x86_64: sha(pair.bytes)}
+  });
+  assert.deepEqual(run(tag, 'publish', pair), next);
+  for (const mode of ['publish', 'renew']) {
+    run(tag, mode, {...pair, bytes: 'different', fail: /AssertionError/});
+  }
+  const lyrics = run('lyrics-v0.1.1');
+  assert.deepEqual(run(tag, 'renew', {...pair, delay: 60}).items, lyrics.items);
+  run('lyricstyles-v0.1.1', 'publish', {...pair, bytes: 'next'});
+  run(tag, 'renew', {...pair, fail: /AssertionError/});
 });
 
 test('renew is idempotent, per service and pinned to both original digests', t => {

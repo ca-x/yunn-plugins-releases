@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 const [, , services, slug, pages] = process.argv;
 const profiles = JSON.parse(readFileSync(new URL('../ci/service-profiles.json', import.meta.url)));
-const modes = { lx: [], netease: ['--netease'], mygo: ['--mygo'], radio: ['--radio'],
+const modes = { lx: [], netease: ['--netease'], mygo: ['--mygo'], radio: ['--radio'], lyrics: ['--lyrics'],
   musicnest: ['--musicnest', 'library.example.org'] };
 assert(Object.hasOwn(modes, slug));
 const mode = modes[slug];
@@ -19,6 +19,12 @@ const pack = readFileSync(file);
 assert.equal(sha(pack), process.env.PACK_SHA256, 'unreviewed pack.mjs');
 const manifest = JSON.parse(readFileSync(join(services, slug, 'manifest.json')));
 assert.equal(manifest.id, `tech.yunn.${slug}`);
+if (slug === 'lyrics') {
+  assert.deepEqual(manifest.lyricSearch, profiles.lyrics.lyricSearch);
+  assert.deepEqual(manifest.request, ['ui']);
+  assert.deepEqual(manifest.settings, []);
+  assert.deepEqual(Object.keys(manifest).sort(), ['id', 'lyricSearch', 'name', 'protocol', 'request', 'settings', 'version']);
+}
 const files = ['desktop.nshpkg', 'android.nshpkg'];
 const bytes = files.map(name => readFileSync(join(pages, name)));
 const root = mkdtempSync(join(tmpdir(), 'operator-test-'));
@@ -42,7 +48,8 @@ try {
     manifest.browse.hosts = [host];
   }
   manifest.sha256 = sha(readFileSync(worker));
-  for (const native of [false, true]) {
+  // Only a signed market archive may supply the lyric picker to Core.
+  for (const native of slug === 'lyrics' ? [false] : [false, true]) {
     const out = native ? 'native' : 'legacy';
     const printed = run(out, ...(native ? ['--native', pages] : []));
     assert.equal(printed.trim(), Buffer.from(publicKey.export({format:'jwk'}).x,'base64url').toString('hex'));
@@ -71,6 +78,7 @@ try {
     assert(!existsSync(join(root, 'rejected')));
   };
   reject('--native');
+  if (slug === 'lyrics') reject('--native', pages);
   reject('--native', pages, '--native', pages);
   writeFileSync(desktop, bytes[0]);
   reject('--native', bad); // missing Android
@@ -81,7 +89,7 @@ try {
     writeFileSync(android, value);
     reject('--native', bad);
   }
-  if (slug === 'radio') {
+  if (slug === 'radio' || slug === 'lyrics') {
     reject(host);
     reject('--no-lyrics', '--native', pages);
   }

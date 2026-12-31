@@ -1,11 +1,11 @@
 //! Only linked into the compiler-free program. CI invokes this binary directly,
 //! never via Cargo, in a job with neither a checkout nor a plugin build.
-use crate::{MAX_RAW, app, package, pinned_root, read, stage};
+use crate::{EFFECTS, MAX_RAW, app, dev_root, package, pinned_root, read, stage, verified_module};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{SigningKey, pkcs8::DecodePrivateKey as _};
 use nsh_package::{PublicKey, SecretKey};
-use std::{env, path::Path};
+use std::{env, fs::File, io::Write as _, path::Path};
 use zeroize::Zeroizing;
 
 fn root(pem: &str, expected: PublicKey) -> Result<SecretKey> {
@@ -16,6 +16,18 @@ fn root(pem: &str, expected: PublicKey) -> Result<SecretKey> {
     let root = SecretKey::from_base64(&seed)?;
     ensure!(root.public() == expected, "unexpected page signing key");
     Ok(root)
+}
+
+/// Public CI never uploads raw TSX or a standalone JS module. Recover the
+/// preflighted module before signing, then CI checks its compiler-pinned hash.
+pub(super) fn prepare_effects(version: &str, candidate: &Path, file: &Path) -> Result<()> {
+    let source = verified_module(
+        &candidate.join(EFFECTS),
+        &app(EFFECTS, version)?,
+        dev_root(&candidate.join("pages.pub"))?,
+    )?;
+    File::create_new(file)?.write_all(source.as_bytes())?;
+    Ok(())
 }
 
 pub(super) fn sign(slug: &str, version: &str, file: &Path, out: &Path) -> Result<()> {

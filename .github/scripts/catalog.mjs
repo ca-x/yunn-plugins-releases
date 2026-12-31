@@ -14,6 +14,10 @@ const id = `tech.yunn.${slug}`;
 const { name } = profiles[slug];
 const parts = version.split('.').map(Number);
 assert(parts.join('.') === version && parts.every(n => n <= 0xffffffff));
+const pageOnly = slug === 'lyricstyles';
+if (pageOnly) {
+  assert((parts[0] > 0 || parts[1] > 0) && parts.every(n => n < 100000), 'Invalid lyricstyles version');
+}
 const file = 'services-v2.json';
 const envelope = JSON.parse(readFileSync(file));
 const key = createPrivateKey(process.env.SERVICES_SIGNING_KEY);
@@ -37,6 +41,7 @@ for (const arch of ['aarch64', 'x86_64']) {
   digests[arch] = sha(bytes);
   assert(lines.includes(`${digests[arch]}  ${filename}`));
 }
+if (pageOnly) assert.equal(digests.aarch64, digests.x86_64, 'Page-only archives must be identical');
 const item = {id, name, slug, version, digests};
 if (MODE === 'renew' || version === last?.version) {
   assert.deepEqual(item, last);

@@ -17,15 +17,15 @@
 | iPod | [tech.yunn.ipod.theme](packages/tech.yunn.ipod.theme/1.0.0/manifest.json) | [tech.yunn.ipod.layout](packages/tech.yunn.ipod.layout/1.0.0/manifest.json) |
 | 锤子唱机 | [tech.yunn.smartisan.theme](packages/tech.yunn.smartisan.theme/1.0.0/manifest.json) | [tech.yunn.smartisan.layout](packages/tech.yunn.smartisan.layout/1.0.0/manifest.json) |
 
-## 韵声音效 · 静态预设包
+## 韵声音效 · 预设与原生选择页
 
-[韵声音效](https://github.com/ca-x/yunn-plugins-releases/releases?q=effects-v) · 0.1.1 起需 Core ≥ 0.3.59、CherryStore ≥ 0.5.3、桌面端 ≥ 0.3.55。此包独立于外观和服务目录，不含可执行程序。
+[韵声音效](https://github.com/ca-x/yunn-plugins-releases/releases?q=effects-v) · 0.1.2 起需 Core ≥ 0.3.70、CherryStore ≥ 0.5.3、桌面或 Android ≥ 0.3.66。一个 `.yne` 同时携带原加密静态数据和双端签名选择页，不含 Worker。
 
 - 管理员打开「插件管理 → 插件市场 → 官方目录 → 音效」，点「下载并安装 → 已安装 · 去配置」。后续用「检查插件更新」读取 `effects-v1.json`，不需为兼容的预设更新重发 Core。
 - 手动安装：下载 `yunn.effects.yne`，核对同页 `SHA256SUMS`，用「从本地安装」验证并安装。
-- 首次安装默认停用。到「已安装 → 韵声音效 → 设置」启用。配对的桌面端在「声音效果 → 音效」中可试听预设（0.1.1 共 18 个），不覆盖本机曲线。需要具备相应权益的旗舰版商店授权和 Core 联网验证，离线证书需先明确同意联网。
+- 首次安装默认停用。到「已安装 → 韵声音效 → 设置」启用。配对的桌面端在「声音效果 → 音效」中可试听预设（0.1.2 沿用 18 个预设），不覆盖本机曲线。需要具备相应权益的旗舰版商店授权和 Core 联网验证，离线证书需先明确同意联网。
 
-**自动上架**：包内携带签名加密封套，不需要逐包更新商店或 Core。正式发布 `effects-vX.Y.Z`，附 `yunn.effects.yne` 和 `SHA256SUMS`。发布事件通知 `main` 的 [effects.yml](.github/workflows/effects.yml)，每日 UTC 03:41 也会对账（含机器人发布或漏掉的事件）。无需手填版本、摘要或编辑 [effects-v1.json](effects-v1.json)。工作流按版本号选最高正式版，校验 GitHub 附件摘要、校验表、[发布者签名](publisher.pub)、标签和修订号，再由独立[市场签名](services.pub)签发索引。缺包、同修订异内容或降级时保留原目录，不改旧附件或 `services-v2.json`。不接触解密密钥。距到期不超过 30 天时自动续签，平时同版不重复提交。可在 `main` 手动运行此工作流立即对账，不需参数。
+**自动上架**：包内携带签名加密封套，不需要逐包更新商店或 Core。按[签发说明](docs/native-pages.md)用 `effects-page.yml` 正式发布 `effects-vX.Y.Z`，附 `yunn.effects.yne` 和 `SHA256SUMS`。工作流显式调度 `main` 的 [effects.yml](.github/workflows/effects.yml)，每日 UTC 03:41 也会对账（含机器人发布或漏掉的事件）。无需手填版本、摘要或编辑 [effects-v1.json](effects-v1.json)。工作流按版本号选最高正式版，校验 GitHub 附件摘要、校验表、[发布者签名](publisher.pub)、标签和修订号，再由独立[市场签名](services.pub)签发索引。缺包、同修订异内容或降级时保留原目录，不改旧附件或 `services-v2.json`。不接触解密密钥。距到期不超过 30 天时自动续签，平时同版不重复提交。可在 `main` 手动运行此工作流立即对账，不需参数。
 
 ## 如何使用
 
@@ -51,11 +51,11 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 
 本地检查：`actionlint` 和 `python3 -B -m unittest discover -s .github/ci -v`。发行使用 GitHub 托管 Linux 环境的 Git、GitHub CLI、Python 3、OpenSSL 3、Rust/Cargo 和 Node.js，使用固定提交的 `actions/checkout`（MIT）；不向插件包添加运行时依赖。
 
-## V2 服务：在线音源与附加歌词源
+## V2 插件：在线音源、附加歌词源与歌词效果
 
-服务插件按 `插件名-vX.Y.Z` 独立发版，v1 定时任务会跳过这些标签，服务发布不改变 Latest。支持 Linux x86_64 / aarch64。在线音源需要旗舰版槽位 5001；**附加歌词源不需要该槽位**。
+服务插件按 `插件名-vX.Y.Z` 独立发版，v1 定时任务会跳过这些标签，服务发布不改变 Latest。支持 Linux x86_64 / aarch64。在线音源需要旗舰版槽位 5001；**附加歌词源和歌词效果都不需要该槽位**。
 
-**新一批在线音源请先升级到 Core ≥ 0.3.69。** 自下表所列版本起，两个 Linux 架构的发行包都必须附带同一对桌面和 Android 签名原生扩展页。见[本机构建、验签、部署者打包和 CI 签发说明](docs/native-pages.md)。附加歌词源与历史服务包不补页。
+**新一批在线音源请先升级到 Core ≥ 0.3.69。** 自下表所列版本起，两个 Linux 架构的发行包都必须附带同一对桌面和 Android 签名原生扩展页。见[本机构建、验签、部署者打包和 CI 签发说明](docs/native-pages.md)。历史服务包不补页。两款歌词插件分别安装，需 Core ≥ 0.3.70，原生页面需客户端 ≥ 0.3.66。
 
 | 源码标签 | 插件 ID | 最低 Core | 分发方式 |
 | --- | --- | --- | --- |
@@ -63,31 +63,34 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 | `mygo-v*` | `tech.yunn.mygo` | 0.1.2 起需 0.3.69 | 官方市场 · MyGo Music；离线打包加 `--mygo` |
 | `netease-v*` | `tech.yunn.netease` | 0.2.3 起需 0.3.69 | 官方市场 · 网易云音乐 / NetEase Cloud Music |
 | `radio-v*` | `tech.yunn.radio` | 0.2.1 起需 0.3.69 | 官方市场 · 世界电台 / Radio Browser；离线打包加 `--radio` |
-| `lyrics-v*` | `tech.yunn.lyrics` | 0.3.54 | 官方市场 · 附加歌词源 / Additional lyric sources；离线打包加 `--lyrics` |
+| `lyricstyles-v*` | `tech.yunn.lyricstyles` | 0.3.70 | 官方市场 · 歌词效果 / Lyric styles；纯页面，无 Worker |
+| `lyrics-v*` | `tech.yunn.lyrics` | 0.1.1 起需 0.3.70 | 官方市场 · 附加歌词源 / Additional lyric sources；离线打包加 `--lyrics` |
 | `musicnest-v*` | `tech.yunn.musicnest` | 0.1.1 起需 0.3.69 | **仅通用发行模板，部署者签署，不进官方市场** |
 
-**附加歌词源 0.1.0** 可从网易云音乐、QQ 音乐、酷我音乐和酷狗音乐搜索曲库歌曲的歌词候选，不提供音频播放，也不需要安装网易云音乐播放插件。安装不等于授权。管理员需在 Core 的资料维护设置中允许联网和歌词查询，启用「附加歌词源」，再逐个选择来源。Core 将歌名、艺人和时长交给插件，搜索词可能发送到所选平台。来源的域名集合变化后须重新确认。
+**歌词效果 0.1.0** 由管理员在插件市场安装一次。进入全屏歌词或设置，选择沉浸景深、唱片海报、烟墨纸页、倾斜节拍或星芒光谱。桌面歌词可跟随播放器或单独选择。无需开启联网搜词，不修改歌词文件。卸载或不可用时回到经典列表；Web 播放器不执行原生页。
 
-`lyrics-v0.1.0` 包内的说明和许可见 `lyrics/README.md`。离线打包时 `--lyrics` 不接收域名或 `--no-lyrics`。发行清单使用协议 2、`request: ["ui"]`、空 `settings` 和 [歌词检索协议 `lyricSearch` v1](docs/lyric-search-v1.md)，不得声明 `browse`、`editor` 或 `autoHosts`。CI 除检查通用协议外，还会逐项核对[发行配置](.github/ci/service-profiles.json)中四个来源的键、双语名称和精确域名列表。
+**附加歌词源 0.1.1** 可从网易云音乐、QQ 音乐、酷我音乐和酷狗音乐搜索曲库歌曲的歌词候选，不提供音频播放，也不需要安装网易云音乐播放插件。安装不等于授权。管理员需在 Core 的资料维护设置中允许联网和歌词查询，启用「附加歌词源」，再逐个选择来源。Core 将歌名、艺人和时长交给插件，搜索词可能发送到所选平台。来源的域名集合变化后须重新确认。
+
+内置来源未找到可靠歌词时，Core 可向已授权且可用的附加源补查；原生候选页可手动切换版本。`lyrics-v0.1.1` 包内的说明和许可见 `lyrics/README.md`。离线打包时 `--lyrics` 不接收域名或 `--no-lyrics`。发行清单使用协议 2、`request: ["ui"]`、空 `settings` 和 [歌词检索协议 `lyricSearch` v1](docs/lyric-search-v1.md)，不得声明 `browse`、`editor` 或 `autoHosts`。CI 除检查通用协议外，还会逐项核对[发行配置](.github/ci/service-profiles.json)中四个来源的键、双语名称和精确域名列表。
 
 **网易云音乐 0.2.0** 支持向配对客户端共享云盘、喜欢的音乐和创建、收藏的歌单，默认关闭。 可匿名使用，也可由管理员在插件设置中扫码登录。启用前核对并允许播放域名（可按音源自动批准固定的 1 个 API 和 5 个媒体域名）。默认仅保留在 Core 内存，最多 24 小时。Core 0.3.59 起，更新音源后可在扫码前勾选「保持登录」，平台允许时加密保存，最长 30 天，退出、停用或修改来源即失效；共享该来源的用户可按平台当次授权播放。登录不保证可播，不支持试听或 DRM。包内的 `netease/README.md` 包含许可和配置说明。
 
-**世界电台 0.2.0** 在「广播」浏览热门台、按地区、语言、标签、最低码率筛选，支持排序和共享收藏。搜索词会发送给 Radio Browser 主目录 `de1.api.radio-browser.info`，主目录不可用时可能发给备用目录 `fi1.api.radio-browser.info`。浏览和搜索不需要开放任意域名。收听时，管理员需单独开启「自动允许公网 HTTPS 播放请求」；这项权限不限于两个目录域名，请只对可信来源开启。原生客户端自动选择直连或 Core 中转，支持未加密 MP3/AAC-LC HLS；明文 HTTP 需管理员额外授权。目录状态可能滞后。
+**世界电台 0.2.3** 在「广播」浏览热门台、按地区、语言、标签、最低码率筛选，支持排序和共享收藏。搜索词会发送给 Radio Browser 主目录 `de1.api.radio-browser.info`，主目录不可用时可能发给备用目录 `fi1.api.radio-browser.info`。浏览和搜索不需要开放任意域名。收听时，管理员需单独开启「自动允许公网 HTTPS 播放请求」；这项权限不限于两个目录域名，请只对可信来源开启。原生客户端自动选择直连或 Core 中转，支持未加密 MP3/AAC-LC HLS；明文 HTTP 需管理员额外授权。目录状态可能滞后。
 
-`radio-v0.2.0` 从私仓 `services/radio/manifest.json` 和 `services/radio/README.md` 取清单与说明，构建 `radio@0.2.0`，将 `target/release/radio` 作为 `worker` 放入两个架构的发行包。官方市场安装无需自行打包。仅部署者离线签署时，核对 `SHA256SUMS`、`REVISION` 和 `radio/README.md` 后，在解压目录用 Node ≥ 22 执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --radio`。私钥须为仓库外权限 0600 的部署者 Ed25519 密钥，不能用于官方目录。`--radio` 不接收域名或 `--no-lyrics`。
+0.2.3 配合客户端 ≥ 0.3.66，当前音源的搜索结果或收藏列表为空时仍能操作正在收听的电台。此次仅更新页面，固定复用 0.2.2 的双架构 Worker。官方市场安装无需自行打包。仅部署者离线签署时，核对 `SHA256SUMS`、`REVISION` 和 `radio/README.md` 后，在解压目录用 Node ≥ 22 执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --radio`。私钥须为仓库外权限 0600 的部署者 Ed25519 密钥，不能用于官方目录。`--radio` 不接收域名或 `--no-lyrics`。
 
 **MusicNest** 的 `browse.hosts` 和 `host` 选项均留空，模板不能直接安装。下载匹配架构的 Release，核对 `SHA256SUMS`、`REVISION` 和包内说明后，由部署者在解压目录执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --musicnest library.example.org --native ./musicnest`（0.1.1 起，先独立验签；0.1.0 不加 `--native`）。示例域名须替换为唯一获授权的 HTTPS 反代域名，反代只允许获授权 Core 访问。使用仓库外、权限 0600 的部署者 Ed25519 私钥；变更域名须重新签署。服务许可见 `musicnest/THIRD-PARTY.txt`。工作流不接收域名或部署者密钥。
 
 在本仓库 `main` 手动运行 [service.yml](https://github.com/ca-x/yunn-plugins-releases/actions/workflows/service.yml)，填写私有源码 `tag`（如 `radio-v0.2.1`、`lyrics-v0.1.0` 或 `netease-v0.2.3`）及其对应的完整 40 位提交 `revision`：
 
-1. 先跑 `check`。用 `rust:1.100-bookworm` 和锁定依赖测试、构建双架构 worker，检查清单、许可、打包工具和源码提交，原生页只用临时开发根签名，不创建 Release 或签发目录。网易云音乐和 MusicNest 的 `browse.lyrics: true` 只表示可为该音源的曲目返回歌词，与独立的 `lyricSearch` 不同。不得使用离线兼容选项 `--no-lyrics` 构建市场包。
+1. 先跑 `check`。有 Worker 时用 `rust:1.100-bookworm` 和锁定依赖测试、构建双架构 worker（纯页面插件不含 Worker 和打包脚本），检查清单、许可、打包工具和源码提交，原生页只用临时开发根签名，不创建 Release 或签发目录。网易云音乐和 MusicNest 的 `browse.lyrics: true` 只表示可为该音源的曲目返回歌词，与独立的 `lyricSearch` 不同。不得使用离线兼容选项 `--no-lyrics` 构建市场包。
 2. 核对结果后使用相同输入跑 `publish`。带原生页的市场插件先重新构建、独立签发原生页、校验并创建 Release，允许先下载做安装测试，随后在上架前匿名检查最低版本 Core 的 Linux amd64、arm64 两个镜像。其他插件在构建前核对相应前置条件。MusicNest 到此结束；其余服务须通过下述独立签发才在市场生效。
 3. `renew` 仅供市场插件续期；MusicNest 会在进入签名环境前被拒绝。
 
-广播发版示例（在私有源码仓库中运行，确保远端不可移动标签已就绪）：
+歌词效果发版示例（在私有源码仓库中运行，确保远端不可移动标签已就绪）：
 
 ```sh
-tag=radio-v0.2.1
+tag=lyricstyles-v0.1.0
 revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
 gh workflow run service.yml -R ca-x/yunn-plugins-releases --ref main -f tag="$tag" -f revision="$revision" -f mode=check
 ```

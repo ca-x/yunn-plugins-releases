@@ -46,6 +46,14 @@
     },
     "notes": "仅用于搜索歌词候选，不提供在线音乐播放。"
   },
+  "lyricstyles": {
+    "market": true,
+    "name": "歌词效果 / Lyric styles",
+    "notice": "README.md",
+    "core": "0.3.70",
+    "lyricStyles": {"version": 1},
+    "notes": "桌面和 Android 客户端 ≥ 0.3.66。安装后，普通用户可在全屏歌词、设置或桌面歌词中选择效果。默认使用本地经典样式，无需联网搜词。"
+  },
   "musicnest": {
     "market": false,
     "name": "MusicNest",

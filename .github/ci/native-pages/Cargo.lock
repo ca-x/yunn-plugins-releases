@@ -1229,6 +1229,7 @@ dependencies = [
  "nsh-bundler",
  "nsh-package",
  "oxc",
+ "serde",
  "serde_json",
  "tempfile",
  "zeroize",

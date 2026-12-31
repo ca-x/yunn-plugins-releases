@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {createHash,generateKeyPairSync,sign} from 'node:crypto';
 import test from 'node:test';
-import {latest,reconcile,release,update} from './effects.mjs';
+import {digestOf,latest,reconcile,release,update} from './effects.mjs';
+import {artifacts,contents,envelope,validate} from './effects-bundle.mjs';
 
 function fixture() {
   const {publicKey, privateKey} = generateKeyPairSync('ed25519');
@@ -14,7 +15,7 @@ function fixture() {
   const pack = () => Buffer.from(JSON.stringify(Object.fromEntries(Object.entries({header,nonce,ciphertext,keyBox,signature})
     .map(([k,v])=>[k,v.toString('base64').replace(/=+$/,'')]))));
   const check = (tag='effects-v0.1.0', digest=createHash('sha256').update(pack()).digest('hex'))=>release(pack(),tag,digest,publicKey);
-  return {check,ciphertext,keyBox};
+  return {check,ciphertext,keyBox,pack,publicKey};
 }
 
 test('require publisher signature, tag and pinned release digest', () => {
@@ -81,4 +82,65 @@ test('auto-publish once, renew only near expiry and reject a changed digest', ()
   const next = reconcile({...item,revision:2,version:'0.2.0'},old,due);
   assert.equal(next.revision,2);
   assert.throws(()=>reconcile(item,next,due));
+});
+
+const bundleTag = 'effects-v0.1.2';
+function combined() {
+  const {pack,publicKey} = fixture(), data=pack();
+  const market=generateKeyPairSync('ed25519');
+  const previous={format:'yunn.effects.market.v1',id:'yunn.effects',version:'0.1.1',revision:2};
+  const m={id:'tech.yunn.effects',version:'0.1.2',revision:3,dataTag:'effects-v0.1.0',dataSha256:digestOf(data)};
+  // The public native-pages tool checks the two real packages independently.
+  const pages=[Buffer.from('test-desktop'),Buffer.from('test-android')];
+  const payload=contents(m,data,pages,publicKey);
+  const seal = text => envelope(text,sign(null,Buffer.from(text),market.privateKey));
+  const read = raw => release(raw,bundleTag,digestOf(raw),publicKey,market.publicKey);
+  return {data,publicKey,m,previous,pages,payload,seal,read};
+}
+
+test('native effect release pins the raw data tag, digest, version and monotonic catalog position', () => {
+  const {m,data,previous,pages,publicKey,payload,read,seal}=combined();
+  for (const dataTag of ['effects-v0.1.0','effects-data-v0.1.0']) {
+    const manifest={...m,dataTag};
+    validate(manifest,bundleTag,previous);
+    assert.equal(contents(manifest,data,pages,publicKey),payload);
+  }
+  const item=read(seal(payload));
+  assert.equal(item.revision,3);
+  assert.equal(item.version,'0.1.2');
+  assert.throws(()=>validate(m,bundleTag,item));
+  for (const changes of [{revision:2},{revision:3.5},{dataTag:'latest'}, {extra:true},{dataTag:'effects-v1.00.0'}])
+    assert.throws(()=>validate({...m,...changes},bundleTag,previous));
+  assert.throws(()=>validate(m,'effects-v0.1.3',previous));
+  assert.throws(()=>contents({...m,dataTag:'effects-data-v0.1.1'},data,pages,publicKey),/data version/);
+  assert.throws(()=>contents({...m,dataSha256:'a'.repeat(64)},data,pages,publicKey),/changed data/);
+  const nested=seal(payload);
+  assert.throws(()=>contents({...m,dataSha256:digestOf(nested)},nested,pages,publicKey));
+});
+
+test('both hosts, original signatures and the combined byte limit are mandatory', () => {
+  const {m,data,pages,publicKey,payload,read,seal}=combined();
+  assert.throws(()=>contents(m,data,[pages[0],pages[0]],publicKey));
+  assert.throws(()=>contents(m,data,[pages[0]],publicKey));
+  assert.throws(()=>contents(m,data,[pages[0],Buffer.alloc(65537)],publicKey));
+  assert.throws(()=>seal('a'.repeat(96*1024)),/96 KiB/);
+  const fields=JSON.parse(payload);
+  const edit=(patch)=>read(seal(JSON.stringify({...fields,...patch})));
+  assert.throws(()=>edit({android:fields.desktop}),/duplicate host/);
+  assert.throws(()=>edit({desktop:''}));
+  assert.throws(()=>edit({data:fixture().pack().toString('base64').replace(/=+$/,'')}),/publisher signature/);
+  assert.throws(()=>read(envelope(payload,Buffer.alloc(64))),/market signature/);
+});
+
+test('draft and public assets must be exactly the expected immutable files', () => {
+  const sha='a'.repeat(64);
+  const info=published('0.1.2');
+  info.assets[1].digest=`sha256:${'b'.repeat(64)}`;
+  assert.equal(artifacts(info,bundleTag,false,sha).length,2);
+  assert.throws(()=>artifacts(info,bundleTag,true,sha));
+  assert.throws(()=>artifacts(info,bundleTag,false,'c'.repeat(64)));
+  info.draft=true;
+  assert.equal(artifacts(info,bundleTag,true,sha).length,2);
+  info.assets.push({...info.assets[0]});
+  assert.throws(()=>artifacts(info,bundleTag,true,sha));
 });

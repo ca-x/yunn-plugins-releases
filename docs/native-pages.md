@@ -1,6 +1,10 @@
 # 服务原生扩展页：打包与验签
 
-`netease-v0.2.3`、`lx-v1.2.3`、`mygo-v0.1.2`、`musicnest-v0.1.1`、`radio-v0.2.1` 起要求 **Core ≥ 0.3.69** 和双页。每个标签对应私仓不可移动的提交，版本与 `services/<slug>/{Cargo.toml,manifest.json}` 一致。`lyrics` 无原生页。MusicNest 仍只发布未绑定域名的模板，不签入市场目录。
+`netease-v0.2.3`、`lx-v1.2.3`、`mygo-v0.1.2`、`musicnest-v0.1.1`、`radio-v0.2.1` 起要求 **Core ≥ 0.3.69** 和双页。每个标签对应私仓不可移动的提交，版本与 `services/<slug>/{Cargo.toml,manifest.json}` 一致。MusicNest 仍只发布未绑定域名的模板，不签入市场目录。
+
+[附加歌词源](lyric-search-v1.md)从 `lyrics-v0.1.1` 起要求 **Core ≥ 0.3.70** 和双页，桌面及 Android 客户端 ≥ 0.3.66 支持歌词版本选择页。不要添加 `browse` 或在线音源授权。`lyrics-v0.1.0` 仍按无页包验证，不能向旧版本追加页面。
+
+**歌词效果 / Lyric styles** 从 `lyricstyles-v0.1.0` 起单独发行，要求 **Core ≥ 0.3.70**、**桌面或 Android 客户端 ≥ 0.3.66**。管理员从官方市场安装后，有歌词读取权限的普通用户即可在全屏歌词、设置和桌面歌词（支持的平台）选择效果。默认仍是本地经典样式。它只负责显示，不依赖 `lyrics`、联网搜词或在线音源授权槽 5001。
 
 ## 离线构建（不需要任何私钥）
 
@@ -13,8 +17,12 @@ manifest=.github/ci/native-pages/Cargo.toml
 services=../yunn-plugins/services
 cargo +1.100.0 build --offline --locked --manifest-path "$manifest"
 tool="$CARGO_TARGET_DIR/debug/native-pages"
-"$tool" dev "$services" "$work/pages"         # 末尾加一个 slug 可只编一个插件
-"$tool" verify radio 0.2.1 "$work/pages/radio" "$work/pages/pages.pub"
+"$tool" dev "$services" "$work/pages"         # 默认五个在线音源；末尾加一个 slug 可只编一个插件
+"$tool" verify radio 0.2.3 "$work/pages/radio" "$work/pages/pages.pub"
+"$tool" dev "$services" "$work/lyric-pages" lyrics
+"$tool" verify lyrics 0.1.1 "$work/lyric-pages/lyrics" "$work/lyric-pages/pages.pub"
+"$tool" dev "$services" "$work/style-pages" lyricstyles
+"$tool" verify lyricstyles 0.1.0 "$work/style-pages/lyricstyles" "$work/style-pages/pages.pub"
 ```
 
 `dev` 每次生成临时开发根，所有请求的页验证通过后才把目录改名为指定输出（新目录或空目录）。仅输出 `pages.pub`（Base64 公钥）及 `<slug>/{desktop,android}.nshpkg`。私钥不落盘。重跑用新目录；即使输入没变，新证书和签名也会改变包摘要。开发包只供显式注入测试公钥的验证环境使用；正式 Core 和客户端不会接受它，**不要替换正式公钥**。
@@ -23,19 +31,68 @@ tool="$CARGO_TARGET_DIR/debug/native-pages"
 - `id = tech.yunn.<slug>.page`，版本精确等于清单的 `X.Y.Z`。每段为 0–99999 的规范十进制；`build = (X × 100000 + Y) × 100000 + Z + 1`，两个宿主一致。修复必须升版本，不能复用同版本旧包或从头签一份替换它。
 - 用 `nsh-package` 制包并校验证书、签名、文件表、宿主 `tech.yunn.desktop` / `tech.yunn.android`、API `1.0`、空权限 `{}`。只允许同一份 JS 源码、同一受限证书；不带字节码、资源、映射或额外运行时要求。每包 ≤ 64 KiB，解压前检查声明的原始总长 ≤ 256 KiB。
 
+## 歌词效果：纯页面发行
+
+`lyricstyles` 仅限官方 V2 市场。私仓输入只有 `services/lyricstyles/{manifest.json,README.md,native/Page.tsx}`，不加入 Cargo 工作区。以下是完整的 0.1.0 清单；后续只更新版本，保持 `styles.v1` 页面契约。不能附带 `sha256`、`native`、`lyricSearch`、设置项、播放能力或网络域名。
+
+```json
+{
+  "id": "tech.yunn.lyricstyles", "name": "歌词效果 / Lyric styles", "version": "0.1.0",
+  "protocol": 2, "request": ["ui"], "settings": [], "lyricStyles": {"version": 1}
+}
+```
+
+沿用下方 `service.yml`，单独传 `lyricstyles-v0.1.0` 和对应的 40 位私仓提交，`reuse_worker` 必须留空。`check` 和 `publish` 仍构建公开可信工具、编译页面、验证双宿主，但跳过整个私仓 Worker 矩阵和部署者打包器。**没有 Worker，不提供部署者自签包**。同一份归档分别命名为 `lyricstyles-v0.1.0-linux-x86_64.tar.gz` 和 `lyricstyles-v0.1.0-linux-aarch64.tar.gz`。只允许 `REVISION` 及 `lyricstyles/` 下的 `manifest.json`、`README.md`、`desktop.nshpkg`、`android.nshpkg` 五个普通文件。`services-v2.json` 仍只追加标准条目，两架构摘要相同，不增加能力字段。`renew` 使用正式原包，不编译或重签页面。
+
+沿用上面的开发包和变量，在公开仓根目录离线演练两份归档。这里的 `SOURCE` 仅为合成测试值；`verify` 的开发公钥只用于 `check`。核验正式页包时，将两个 `.nshpkg` 单独放在空目录中运行 `"$tool" verify lyricstyles 0.1.0 目录`，不传开发公钥。
+
+```sh
+(
+  set -eu
+  export RUNNER_TEMP="$work/styles-check" TAG=lyricstyles-v0.1.0 MODE=check REUSE_WORKER=''
+  export SOURCE=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa RELEASE_DIR="$RUNNER_TEMP/release"
+  mkdir -p "$RELEASE_DIR" "$RUNNER_TEMP/page-tool"
+  cp "$tool" "$RUNNER_TEMP/page-tool/native-pages"
+  cp -R "$work/style-pages" "$RUNNER_TEMP/pages"
+  python3 -B .github/ci/service.py resolve
+  python3 -B .github/ci/service.py page-data "$services"
+  python3 -B .github/ci/service.py assemble
+  python3 -B .github/ci/service.py verify
+  cmp "$RELEASE_DIR/$TAG-linux-x86_64.tar.gz" "$RELEASE_DIR/$TAG-linux-aarch64.tar.gz"
+  tar -tzf "$RELEASE_DIR/$TAG-linux-x86_64.tar.gz"
+)
+```
+
+## 韵声音效：同一个 `.yne` 中的原生选择页
+
+从 `effects-v0.1.2` 起需要 Core ≥ 0.3.70、桌面或 Android ≥ 0.3.66。入口为私仓 `presets/native/Page.tsx`，注册 `tech.yunn.effects`。两个 `tech.yunn.effects.page` 包以各自宿主为目标，不请求额外能力。选择页接收本地化条目和选中位置，通过宿主选择预设或恢复本机调节。不获取解密材料。开发签发使用私仓根目录，而非 `services`：
+
+```sh
+"$tool" dev ../yunn-plugins "$work/effect-pages" effects
+"$tool" verify effects 0.1.2 "$work/effect-pages/effects" "$work/effect-pages/pages.pub"
+```
+
+- 独立运行 [effects-page.yml](../.github/workflows/effects-page.yml)，填写不可移动的 `effects-vX.Y.Z` 与私仓完整提交 `revision`。先 `check`，在支持的 Core 双架构可用后，使用相同参数 `publish`。
+- 清单 `dataTag`、`dataSha256` 固定已发行的原始 v2 数据（首版复用 `effects-v0.1.1`）。新数据用 `effects-data-vX.Y.Z` 存档，不单独进入市场。只改页时不重新加密。每次增加整包版本、数字修订，禁止用整包作为内层数据。
+- 编译、页面签名、双端复验和封包分离。页面由 `NATIVE_PAGES_SIGNING_KEY` 签发，`SERVICES_SIGNING_KEY` 签署 `yunn.effects.bundle.v1` 外层，原始数据仍独立验证发布者签名。最终 `yunn.effects.yne` 不超过 96 KiB。发布后显式调度 `effects.yml`，仅更新 `effects-v1.json`，不写服务目录。若对账失败，复核原附件后重跑目录任务，不覆盖已发布字节。
+
 ## 部署者离线签署
 
 先从可信发布记录核对 `SHA256SUMS`、`REVISION`、架构和许可。用本仓可信工具的 `verify SLUG VERSION DIR` **不加第四个公钥参数**，核对发行包内的两个正式原生页；另核对 `pack.mjs` 的 SHA-256 与本仓对应版本的 [PACK_SHA256](../.github/ci/service.py)。勿把部署者私钥交给未审查的打包脚本。以下分别在已核对的解压目录中执行（Node ≥ 22，`$tool` 是上面编译的绝对路径）：
 
 ```sh
-"$tool" verify radio 0.2.1 ./radio
+"$tool" verify radio 0.2.3 ./radio
 node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --radio --native ./radio
+
+# 歌词选择页仅限官方市场；自签仅输出无页服务。
+"$tool" verify lyrics 0.1.1 ./lyrics
+node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --lyrics
 
 "$tool" verify musicnest 0.1.1 ./musicnest
 node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --musicnest library.example.org --native ./musicnest
 ```
 
-MusicNest 须改为唯一授权的自托管 HTTPS 域名。其他选择为 `--netease`、`--mygo`，LX 不加选择参数。把 `--native <页包目录>` 放到最后；不传则只签旧式服务包，不扫描同名文件。传入时必须配齐两页。`pack.mjs` 在读部署者 PEM 前只做格式和匹配检查，**不能代替 NSH 验签**。它对实际复制的原始字节按固定顺序计算小写十六进制 SHA-256，把 `native: [桌面摘要, Android 摘要]` 和 `sha256`（worker）一起写进 `manifest.json` 并用部署者 Ed25519 生成 `manifest.sig`。两页、清单、签名、worker 和许可在 `signed/tech.yunn.<slug>/` 同级。使用仓库外权限 0600 的部署者私钥；它不是 NSH 根，不能授权改过的页。
+MusicNest 须改为唯一授权的自托管 HTTPS 域名。其他选择为 `--netease`、`--mygo`，LX 不加选择参数。**仅在线音源**可把 `--native <页包目录>` 放到最后；不传则只签无页服务包，不扫描同名文件。传入时必须配齐两页。`pack.mjs` 在读部署者 PEM 前只做格式和匹配检查，**不能代替 NSH 验签**。它对实际复制的原始字节按固定顺序计算小写十六进制 SHA-256，把 `native: [桌面摘要, Android 摘要]` 和 `sha256`（worker）一起写进 `manifest.json` 并用部署者 Ed25519 生成 `manifest.sig`。两页、清单、签名、worker 和许可在 `signed/tech.yunn.<slug>/` 同级。使用仓库外权限 0600 的部署者私钥；它不是 NSH 根，不能授权改过的页。
 
 ## CI 与恢复
 
@@ -48,7 +105,7 @@ MusicNest 须改为唯一授权的自托管 HTTPS 域名。其他选择为 `--ne
 
 ### 仅改原生界面时复用旧 Worker（可选，默认关闭）
 
-`reuse_worker` 留空即正常测试、构建两架构，**首批五个原生版本均留空**。后续只有 `netease`、`lx`、`mygo`、`radio` 已有正式原生发行且进入签名目录后才可选用。MusicNest 无市场签名记录，`lyrics` 无原生页，`renew` 只认原包，均不支持复用。
+`reuse_worker` 留空即按插件类型正常构建，**每个插件的首次原生发行均留空**。后续只有 `netease`、`lx`、`mygo`、`radio` 已有正式原生发行且进入签名目录后才可选用。MusicNest 无市场签名记录，`lyrics` 每次都须在 x86_64 和 aarch64 分别测试并编译 Worker，`lyricstyles` 没有 Worker，`renew` 只认原包，均不支持复用。
 
 1. 人工确认 Worker 源码、依赖和运行要求无需更新，正常升**唯一的插件版本**并指定新私仓标签和提交。CI 不推断源码是否只改了 UI，复用时不会运行旧 Worker 或构建和测试新 Worker。
 2. 从选定旧版成功发布的 `catalog` 作业 `Verify both release packages` 日志复制 `reuse_worker=` 后的值，核对两个 `worker` 的 SHA-256（不是归档的 `SHA256SUMS`）。对 `check`、`publish` 使用完全相同的输入：`X.Y.Z:x86_64=<64位小写十六进制>,aarch64=<64位小写十六进制>`，不带 `v`、空格、URL 或 `latest`。旧版本必须小于新版本。发布说明记录该来源和摘要。
@@ -68,7 +125,8 @@ export PACK_SHA256=$(cd .github/ci && python3 -B -c 'import service; print(servi
 for slug in netease lx mygo musicnest radio; do
   node .github/scripts/check-operator.mjs "$services" "$slug" "$work/pages/$slug"
 done
+node .github/scripts/check-operator.mjs "$services" lyrics "$work/lyric-pages/lyrics"
 actionlint
 ```
 
-工具依赖不进入 worker：`nsh-bundler`、`nsh-package` 0.12.0（Apache-2.0），`oxc` 0.153.0（MIT），`ed25519-dalek` 3（BSD-3-Clause），`anyhow`、`base64`、`hex`、`serde_json`、`tempfile`、`zeroize`（MIT 或 Apache-2.0）。确切版本见 [Cargo.lock](../.github/ci/native-pages/Cargo.lock)。CI 的 checkout、upload-artifact、download-artifact 使用固定提交（MIT）。
+工具依赖不进入 worker：`nsh-bundler`、`nsh-package` 0.12.0（Apache-2.0），`oxc` 0.153.0（MIT），`ed25519-dalek` 3（BSD-3-Clause），`anyhow`、`base64`、`hex`、`serde`、`serde_json`、`tempfile`、`zeroize`（MIT 或 Apache-2.0）。确切版本见 [Cargo.lock](../.github/ci/native-pages/Cargo.lock)。CI 的 checkout、upload-artifact、download-artifact 使用固定提交（MIT）。

@@ -32,11 +32,18 @@
 ```
 
 - `id` 是稳定的点分标识（至少两段，合计 ≤128 字节，每段匹配 `[a-z][a-zA-Z0-9_-]{0,63}`）。`name`、插件 `version` 是 1–160 字节的非空白纯文本。不要使用 `constructor` 或 `prototype` 作为标识段。
-- `request` 固定为 `["ui"]`，`settings` 固定为空数组。不得同时声明 `browse`、`editor`、`autoHosts`、播放控制或其他能力。Core 根据清单生成设置，不加载插件页面、HTML、JS 或 WebView。
+- `request` 固定为 `["ui"]`，`settings` 固定为空数组。不得同时声明 `browse`、`editor`、`autoHosts`、播放控制或其他能力。Core 根据清单生成设置，Web 不执行插件代码。原生歌词版本选择页不是新的 worker 能力。
 - `sources` 含 1–16 项，按清单顺序显示。`key` 在包内唯一，匹配 `[a-z][a-z0-9_-]{0,31}`；保留 `enabled`、`auto`、`extra`、`lrclib`、`constructor`、`prototype`。改名、翻译或排序时保留 `key`，更换服务商时必须换键。
 - `label` 为 `[中文, English]`，每项 1–160 UTF-8 字节，非空白，不含控制符或分隔串 ` / `。`hosts` 含 1–8 个互异的精确小写 ASCII 域名，包含搜索和歌词正文所需域名。禁止通配符、IP、端口、协议、路径及自动域名授权。
 - 清单不接受未知字段或未知能力版本。官方市场用签名目录校验目标架构的归档摘要，歌词发行标识保留 `lyrics` / `lyrics-*` 前缀；安装仍须核对真实清单。市场收录需要独立审核，遵循协议不会自动上架。
 - 运维自签：把 `worker` 的 SHA-256 小写十六进制写入 `sha256`，对最终清单原始字节做 Ed25519 离线签名。`YUNN_SERVICE_DIR` 指向绝对目录，其下 `<id>/` 放普通文件 `manifest.json`（≤32 KiB）、`manifest.sig`（64 字节原始签名）、`worker`（≤64 MiB）；`YUNN_SERVICE_KEY` 只放十六进制公钥。每个部署目录最多 32 项。重启后加载。**原生程序是受信代码**；验签不是操作系统隔离。只签署审核过的程序，在读取输入前限制系统调用和资源，禁止自行联网、读写曲库或启动其他程序。
+
+### 附加歌词源的原生选择页
+
+`tech.yunn.lyrics` 0.1.0 是无页服务，仍可按原规则验证。**从 0.1.1 起，官方发行包要求 Core ≥ 0.3.70**，桌面和 Android 客户端 ≥ 0.3.66 支持随插件更新的歌词版本选择页。页面只使用宿主给出的候选和选择操作，不获得网络、播放或曲库写入权限。Web 和下述 `lyricSearch` v1 请求、响应均不变。
+
+- 官方归档的 `lyrics/manifest.json` 是源清单，不填 `native`。同目录必须同时包含 `desktop.nshpkg` 和 `android.nshpkg`（各 ≤64 KiB）。两包共用 ID `tech.yunn.lyrics.page`、插件版本、构建号、模块及签发证书，分别绑定宿主 `tech.yunn.desktop` 和 `tech.yunn.android`，扩展 API `1.0`，`capabilities: {}`。目录签名绑定每个架构的完整归档摘要，不能替代 NSH 验签。
+- **只有经官方市场验证的包可提供歌词选择页。** Core 按桌面、Android 顺序计算两页原始字节的 SHA-256，独立核对 NSH 签名、宿主和版本。部署者自签 `--lyrics` 只提供无页服务，不允许 `--native`，也不得手动附加页面或 `native` 字段。详见[原生扩展页打包与验签](https://github.com/ca-x/yunn-plugins-releases/blob/main/docs/native-pages.md)。
 
 ## 2. 一次调用
 

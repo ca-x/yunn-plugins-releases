@@ -1,0 +1,272 @@
+name: Build and publish the native effects page
+run-name: Effects page ${{ inputs.mode }} ${{ inputs.tag }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Immutable private effects-vX.Y.Z tag
+        required: true
+        type: string
+      revision:
+        description: Full private tag commit (40 lowercase hex characters)
+        required: true
+        type: string
+      mode:
+        required: true
+        type: choice
+        options: [check, publish]
+        default: check
+permissions:
+  contents: read
+# Only effects.yml acquires the shared lx-service catalog lock.
+concurrency: effects-page
+env:
+  TAG: ${{ inputs.tag }}
+jobs:
+  resolve:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ca-x/yunn-plugins-releases'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.inputs.outputs.version }}
+      tool: ${{ steps.tool.outputs.sha }}
+    steps:
+      - id: inputs
+        name: Require a canonical page tag and a full private commit
+        env:
+          REVISION: ${{ inputs.revision }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          [[ "$MODE" == check || "$MODE" == publish ]]
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$TAG" =~ ^effects-v(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$ ]]
+          echo "version=${TAG#effects-v}" >> "$GITHUB_OUTPUT"
+      - &public
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: tool
+        name: Build the compiler-free signer and verifier from this public commit
+        working-directory: .github/ci/native-pages
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          cargo +1.100.0 test --locked --no-default-features
+          cargo +1.100.0 build --locked --no-default-features
+          cp target/debug/native-pages "$RUNNER_TEMP/native-pages"
+          echo "sha=$(sha256sum "$RUNNER_TEMP/native-pages" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: page-tool
+          path: ${{ runner.temp }}/native-pages
+          if-no-files-found: error
+          retention-days: 3
+  page:
+    needs: resolve
+    environment: source-read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env: &version
+      VERSION: ${{ needs.resolve.outputs.version }}
+    outputs:
+      module: ${{ steps.compile.outputs.module }}
+      manifest: ${{ steps.compile.outputs.manifest }}
+    steps:
+      - *public
+      - name: Build and test the public compiler before fetching private data
+        working-directory: .github/ci/native-pages
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          cargo +1.100.0 test --locked
+          cargo +1.100.0 build --locked
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ca-x/yunn-plugins
+          ref: refs/tags/${{ inputs.tag }}
+          path: private
+          ssh-key: ${{ secrets.SRC_DEPLOY_KEY }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /presets/native/Page.tsx
+            /presets/native/manifest.json
+            /presets/native/README.md
+      - id: compile
+        name: Compile as data and preflight both hosts with a disposable root
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          test "$(git -C private rev-parse HEAD)" = "$REVISION"
+          tool=.github/ci/native-pages/target/debug/native-pages
+          "$tool" compile private effects "$VERSION" "$RUNNER_TEMP/page.js"
+          "$tool" dev private "$RUNNER_TEMP/candidate" effects
+          echo "module=$(sha256sum "$RUNNER_TEMP/page.js" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "manifest=$(sha256sum private/presets/native/manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      # Packages contain the compiled module, never TSX, source maps or private keys.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: manifest
+          path: private/presets/native/manifest.json
+          if-no-files-found: error
+          retention-days: 3
+  check:
+    if: inputs.mode == 'check'
+    needs: [resolve, page]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env: *version
+    steps:
+      - *public
+      - &get-tool
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: page-tool
+          path: ${{ runner.temp }}/page-tool
+      - &check-tool
+        name: Pin the executable to the public build
+        env:
+          EXPECTED: ${{ needs.resolve.outputs.tool }}
+        run: |
+          cd "$RUNNER_TEMP/page-tool"
+          printf '%s  native-pages\n' "$EXPECTED" | sha256sum --check --strict
+          chmod 500 native-pages
+      - &get-candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/bundle
+      - &preflight
+        name: Verify disposable packages and compare the module to the pinned compilation
+        env:
+          EXPECTED: ${{ needs.page.outputs.module }}
+        run: |
+          cd "$RUNNER_TEMP"
+          page-tool/native-pages prepare-effects "$VERSION" bundle page.js
+          printf '%s  page.js\n' "$EXPECTED" | sha256sum --check --strict
+      - &get-manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: manifest
+          path: ${{ runner.temp }}/bundle
+      - &workspace
+        name: Check the pinned manifest and create an empty bundle workspace
+        env:
+          EXPECTED: ${{ needs.page.outputs.manifest }}
+        run: |
+          cd "$RUNNER_TEMP/bundle"
+          printf '%s  manifest.json\n' "$EXPECTED" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/effects"
+          echo "MANIFEST=$RUNNER_TEMP/bundle/manifest.json" >> "$GITHUB_ENV"
+          echo "WORK=$RUNNER_TEMP/effects" >> "$GITHUB_ENV"
+      - &prepare
+        name: Download and verify the pinned data release without signing keys
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/effects-bundle.mjs prepare
+      - name: Check the full bundle using development pages only
+        env:
+          PAGES: ${{ runner.temp }}/bundle/effects
+        run: node .github/scripts/effects-bundle.mjs check
+  sign-pages:
+    if: inputs.mode == 'publish'
+    needs: [resolve, page]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: service-signing
+    permissions: {}
+    env: *version
+    outputs:
+      desktop: ${{ steps.digests.outputs.desktop }}
+      android: ${{ steps.digests.outputs.android }}
+    steps:
+      - *get-tool
+      - *check-tool
+      - *get-candidate
+      - *preflight
+      - name: Certify a per-page key and sign both hosts without a checkout, Cargo or JS
+        env:
+          NATIVE_PAGES_SIGNING_KEY: ${{ secrets.NATIVE_PAGES_SIGNING_KEY }}
+        run: |
+          ulimit -c 0
+          exec "$RUNNER_TEMP/page-tool/native-pages" sign effects "$VERSION" "$RUNNER_TEMP/page.js" "$RUNNER_TEMP/signed"
+      - id: digests
+        run: |
+          cd "$RUNNER_TEMP/signed/effects"
+          echo "desktop=$(sha256sum desktop.nshpkg | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "android=$(sha256sum android.nshpkg | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-pages
+          path: ${{ runner.temp }}/signed/
+          if-no-files-found: error
+          retention-days: 3
+  verify:
+    needs: [resolve, sign-pages]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    env: *version
+    steps:
+      - *get-tool
+      - *check-tool
+      - &get-signed
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signed-pages
+          path: ${{ runner.temp }}/bundle
+      - &pin-pages
+        name: Require the exact bytes from this signing job
+        env:
+          DESKTOP: ${{ needs.sign-pages.outputs.desktop }}
+          ANDROID: ${{ needs.sign-pages.outputs.android }}
+        run: |
+          cd "$RUNNER_TEMP/bundle/effects"
+          printf '%s  desktop.nshpkg\n%s  android.nshpkg\n' "$DESKTOP" "$ANDROID" | sha256sum --check --strict
+      - name: Independently verify both hosts using only the public pages.pub root
+        run: |
+          "$RUNNER_TEMP/page-tool/native-pages" verify effects "$VERSION" "$RUNNER_TEMP/bundle/effects"
+  publish:
+    if: inputs.mode == 'publish'
+    needs: [page, sign-pages, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: service-signing
+    permissions:
+      contents: write
+    steps:
+      - *public
+      - *get-signed
+      - *get-manifest
+      - *pin-pages
+      - *workspace
+      - *prepare
+      - name: Seal the verified bundle without a GitHub token
+        env:
+          PAGES: ${{ runner.temp }}/bundle/effects
+          SERVICES_SIGNING_KEY: ${{ secrets.SERVICES_SIGNING_KEY }}
+        run: |
+          ulimit -c 0
+          exec node .github/scripts/effects-bundle.mjs seal
+      - name: Publish the sealed assets without signing keys
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+        run: node .github/scripts/effects-bundle.mjs publish
+  refresh:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      # A release created with GITHUB_TOKEN will not trigger the release listener.
+      - name: Dispatch catalog reconciliation on main without waiting for its lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run effects.yml --repo "$GITHUB_REPOSITORY" --ref main
