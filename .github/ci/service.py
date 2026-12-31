@@ -25,6 +25,8 @@ def resolve(tag, source, mode):
         profile = dict(profile, core='0.3.52', notes='原生搜索、播放及同步歌词，仅限有权访问的匿名免费内容。')
     if slug == 'netease' and version(number) >= (0, 2, 0):
         profile = dict(profile, core='0.3.64', notes='支持云盘、喜欢的音乐及创建和收藏的歌单。管理员可单独开启个人曲库共享，默认关闭。播放仍受平台授权限制。')
+    if slug == 'netease' and version(number) >= (0, 2, 1):
+        profile = dict(profile, core='0.3.65', notes='先升级 Core，再更新插件。支持 v1 登录点播及平台实际返回的 MP3、FLAC 整曲，修正云盘和歌单预检误判。')
     if slug == 'radio' and version(number) >= (0, 2, 0):
         profile = dict(profile, core='0.3.64', notes='支持多条件筛选、排序和收藏。搜索条件发送至 Radio Browser。播放需授权，HTTP 需额外启用，HLS 由 Core 中转。')
     require(mode in ('check', 'publish', 'renew'), 'invalid service mode')

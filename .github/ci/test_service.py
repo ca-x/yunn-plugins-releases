@@ -35,6 +35,11 @@ class ServiceTest(unittest.TestCase):
                 _, _, profile = service.resolve(slug + '-v0.2.0', SOURCE, mode)
                 self.assertEqual(profile['core'], '0.3.64')
 
+    def test_netease_player_v1_requires_session_broker(self):
+        for mode in ('check', 'publish', 'renew'):
+            _, _, profile = service.resolve('netease-v0.2.1', SOURCE, mode)
+            self.assertEqual(profile['core'], '0.3.65')
+
     def test_independent_tags_and_distribution(self):
         refs = []
         for slug, core, notice in [('lx', '0.3.44', 'rquickjs.txt'), ('mygo', '0.3.49', 'rquickjs.txt'),
