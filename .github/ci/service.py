@@ -30,7 +30,7 @@ def resolve(tag, source, mode):
 
 def check_core(profile):
     # Match the Core publisher's anonymous multi-platform visibility check.
-    if not (profile.get('lyrics') or 'lyricSearch' in profile):
+    if not (profile.get('lyrics') or 'lyricSearch' in profile or 'radioDirectoryHosts' in profile):
         return
     image = 'ghcr.io/ca-x/yunn-core:' + profile['core']
     with tempfile.TemporaryDirectory() as config:
@@ -70,6 +70,32 @@ def check_lyric_search(search):
                 and len(set(hosts)) == len(hosts), 'invalid or duplicate lyric source hosts')
 
 
+def check_radio(manifest, hosts):
+    # Directory access is not a grant for any of the stations' media hosts.
+    require(set(manifest) == {'id', 'name', 'version', 'protocol', 'request', 'settings', 'editor', 'browse'}
+            and manifest['request'] == ['ui'] and manifest['settings'] == [], 'expected radio service')
+    browse = manifest['browse']
+    require(isinstance(browse, dict) and set(browse) == {'actions', 'hosts', 'metadataProbe'}
+            and browse['actions'] == ['search'] and browse['hosts'] == hosts
+            and browse['metadataProbe'] is True, 'unexpected radio directory or capabilities')
+
+    def text_pair(pair, limit=512):
+        return (isinstance(pair, list) and len(pair) == 2
+                and all(isinstance(s, str) and s.strip() and len(s.encode('utf-8')) <= limit
+                        and not re.search(r'[\x00-\x1f\x7f-\x9f]', s) for s in pair))
+
+    editor = manifest['editor']
+    require(isinstance(editor, dict) and set(editor) == {'pages', 'groups', 'maintenance', 'messages'}
+            and editor['groups'] == [] and editor['maintenance'] == ['permissions']
+            and isinstance(editor['messages'], dict) and set(editor['messages']) == {'add', 'hostHint'}
+            and all(text_pair(pair) for pair in editor['messages'].values())
+            and isinstance(editor['pages'], list)
+            and all(isinstance(p, dict) and set(p) == {'view', 'title', 'description'}
+                    and text_pair(p['title'], 160) and text_pair(p['description']) for p in editor['pages'])
+            and [p['view'] for p in editor['pages']] == ['sources', 'import', 'guide'],
+            'unexpected radio editor or permissions')
+
+
 def check_manifest(manifest, slug, number):
     profile = PROFILES[slug]
     require(isinstance(manifest, dict) and manifest.get('id') == 'tech.yunn.' + slug
@@ -84,6 +110,9 @@ def check_manifest(manifest, slug, number):
         require(manifest['lyricSearch'] == profile['lyricSearch'], 'unexpected lyric sources, labels or hosts')
         return
     require('lyricSearch' not in manifest, 'unexpected lyricSearch on playback service')
+    if slug == 'radio':
+        check_radio(manifest, profile['radioDirectoryHosts'])
+        return
     if not profile.get('lyrics'):
         return
     browse = manifest['browse']

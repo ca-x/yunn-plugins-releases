@@ -74,6 +74,26 @@ test('NetEase 0.1.0 appends a legacy-compatible offer without changing LX or MyG
   assert.equal(run('lx-v1.2.3').items.at(-1).name, '洛雪 · LX');
 });
 
+test('radio appends independently and cannot replace either architecture on retry or renewal', t => {
+  const {run} = fixture(t);
+  const previous = run('netease-v0.1.4');
+  const tag = 'radio-v0.1.0';
+  run(tag, 'renew', {fail: /AssertionError/});
+  run(tag, 'publish', {digest: sha('wrong'), fail: /AssertionError/});
+  const next = run(tag);
+  assert.equal(next.revision, previous.revision + 1);
+  assert.deepEqual(next.items.slice(0, -1), previous.items);
+  assert.deepEqual(next.items.at(-1), {
+    id: 'tech.yunn.radio', name: '世界电台 / Radio Browser', slug: 'radio', version: '0.1.0',
+    digests: { aarch64: sha('testaarch64'), x86_64: sha('testx86_64') }
+  });
+  assert.deepEqual(run(tag), next);
+  run(tag, 'publish', {bytes: 'changed', fail: /AssertionError/});
+  run(tag, 'renew', {bytes: 'changed', fail: /AssertionError/});
+  run('radio-v0.0.9', 'publish', {fail: /version must increase/});
+  assert.deepEqual(run(tag, 'renew', {delay: 60}).items, next.items);
+});
+
 test('lyrics keeps the legacy offer shape and is independent of NetEase playback', t => {
   const {run} = fixture(t);
   const previous = run('netease-v0.1.1');

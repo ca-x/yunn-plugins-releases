@@ -19,6 +19,13 @@ LYRIC_SOURCES = [
 ]
 LYRICS = dict(id='tech.yunn.lyrics', name='附加歌词源 / Additional lyric sources', version='0.1.0',
               protocol=2, request=['ui'], settings=[], lyricSearch=dict(version=1, sources=LYRIC_SOURCES))
+RADIO = dict(id='tech.yunn.radio', name='世界电台 / Radio Browser', version='0.1.0', protocol=2,
+             request=['ui'], settings=[], browse=dict(actions=['search'], metadataProbe=True,
+                 hosts=['de1.api.radio-browser.info', 'fi1.api.radio-browser.info']),
+             editor=dict(groups=[], maintenance=['permissions'],
+                         messages=dict(add=['添加', 'Add'], hostHint=['播放权限', 'Playback permissions']),
+                         pages=[dict(view=view, title=['标题', 'Title'], description=['说明', 'Description'])
+                                for view in ('sources', 'import', 'guide')]))
 
 
 class ServiceTest(unittest.TestCase):
@@ -26,7 +33,7 @@ class ServiceTest(unittest.TestCase):
         refs = []
         for slug, core, notice in [('lx', '0.3.44', 'rquickjs.txt'), ('mygo', '0.3.49', 'rquickjs.txt'),
                                    ('netease', '0.3.52', 'README.md'), ('musicnest', '0.3.52', 'THIRD-PARTY.txt'),
-                                   ('lyrics', '0.3.54', 'README.md')]:
+                                   ('lyrics', '0.3.54', 'README.md'), ('radio', '0.3.62', 'README.md')]:
             tag = slug + '-v0.1.0'
             refs.append(f'{SOURCE} refs/tags/{tag}')
             name, number, profile = service.resolve(tag, SOURCE, 'publish')
@@ -46,7 +53,8 @@ class ServiceTest(unittest.TestCase):
         for slug in ('lx', 'mygo'):
             service.check_core(service.PROFILES[slug])
         inspect.assert_not_called()
-        for slug, core in [('netease', '0.3.54'), ('musicnest', '0.3.52'), ('lyrics', '0.3.54')]:
+        for slug, core in [('netease', '0.3.54'), ('musicnest', '0.3.52'), ('lyrics', '0.3.54'),
+                           ('radio', '0.3.62')]:
             images = [{'platform': {'os': 'linux', 'architecture': arch}} for arch in ('amd64', 'arm64')]
             inspect.return_value = json.dumps({'manifests': images[:1]})
             with self.assertRaisesRegex(ValueError, 'both Linux'):
@@ -58,13 +66,14 @@ class ServiceTest(unittest.TestCase):
 
     @patch('service.sys.argv', ['service.py', 'resolve'])
     def test_lyrics_market_without_playback_slot(self):
-        for tag in ('lyrics-v0.1.0', 'netease-v0.1.1'):
+        for tag in ('lyrics-v0.1.0', 'netease-v0.1.1', 'radio-v0.1.0'):
             with patch('service.os.environ', dict(TAG=tag, SOURCE=SOURCE, MODE='renew')), \
                     patch('sys.stdout', new_callable=io.StringIO) as output:
                 service.main()
             result = dict(line.split('=', 1) for line in output.getvalue().splitlines())
             self.assertEqual(result['market'], 'true')
-            self.assertIn('Core ≥ 0.3.54', result['notes'])
+            core = '0.3.62' if tag.startswith('radio-') else '0.3.54'
+            self.assertIn('Core ≥ ' + core, result['notes'])
             if tag.startswith('lyrics-'):
                 self.assertEqual(result['title'], LYRICS['name'])
                 self.assertNotIn('5001', result['notes'])
@@ -87,6 +96,29 @@ class ServiceTest(unittest.TestCase):
                     member.size = len(data)
                     archive.addfile(member, io.BytesIO(data))
             service.verify(file, arch, SOURCE, slug, '0.1.0')
+
+    def test_radio_packages_pin_both_directories_and_search_only(self):
+        for arch in service.MACHINES:
+            self.verify('radio', RADIO, arch)
+        for change in [{'radio/README.md': b''}, {'REVISION': b'other'}, {'radio/worker': b'other'},
+                       {'worker': b'\x7fELF\x02\x01' + bytes(12) + b'\xb7\x00'}]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.verify('radio', RADIO, **change)
+        for change in [dict(id='tech.yunn.netease'), dict(name='other'), dict(version='0.1.1'),
+                       dict(protocol=2.0), dict(request=['ui', 'player.transport']), dict(settings=[{}]),
+                       dict(lyricSearch=None), dict(autoHosts={}), dict(sha256='other'), dict(editor=None)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                service.check_manifest(dict(RADIO, **change), 'radio', '0.1.0')
+        hosts = RADIO['browse']['hosts']
+        for change in [dict(hosts=hosts[:1]), dict(hosts=hosts[::-1]), dict(hosts=hosts + ['other.example.org']),
+                       dict(hosts=['*.radio-browser.info']), dict(lyrics=True), dict(metadataProbe=1),
+                       dict(metadataProbe=False), dict(actions=['search', 'play'])]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.verify('radio', dict(RADIO, browse=dict(RADIO['browse'], **change)))
+        for change in [dict(remote={}), dict(maintenance=['updates']), dict(pages=[]),
+                       dict(messages=dict(add=['添加', 'Add'], hostHint=['', '']))]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.verify('radio', dict(RADIO, editor=dict(RADIO['editor'], **change)))
 
     def test_lyrics_packages_only_declare_ui_and_lyric_search(self):
         for arch in service.MACHINES:

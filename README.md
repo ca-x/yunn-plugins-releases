@@ -60,6 +60,7 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 | `lx-v*` | `tech.yunn.lx` | 0.3.44 | 官方市场 · 洛雪 · LX |
 | `mygo-v*` | `tech.yunn.mygo` | 0.3.49 | 官方市场 · MyGo Music；离线打包加 `--mygo` |
 | `netease-v*` | `tech.yunn.netease` | 0.1.2 保持登录需 0.3.59，临时登录需 0.3.54 | 官方市场 · 网易云音乐 / NetEase Cloud Music |
+| `radio-v*` | `tech.yunn.radio` | 0.3.62 | 官方市场 · 世界电台 / Radio Browser；离线打包加 `--radio` |
 | `lyrics-v*` | `tech.yunn.lyrics` | 0.3.54 | 官方市场 · 附加歌词源 / Additional lyric sources；离线打包加 `--lyrics` |
 | `musicnest-v*` | `tech.yunn.musicnest` | 0.3.52 | **仅通用发行模板，部署者签署，不进官方市场** |
 
@@ -69,13 +70,31 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 
 **网易云音乐 0.1.2** 可匿名使用，也可由管理员在插件设置中扫码登录。启用前核对并允许播放域名（可按音源自动批准固定的 1 个 API 和 5 个媒体域名）。默认仅保留在 Core 内存，最多 24 小时。Core 0.3.59 起，更新音源后可在扫码前勾选「保持登录」，平台允许时加密保存，最长 30 天，退出、停用或修改来源即失效；共享该来源的用户可按平台当次授权播放。登录不保证可播，不支持试听或 DRM。包内的 `netease/README.md` 包含许可和配置说明。
 
+**世界电台 0.1.0** 在「在线曲库」浏览热门电台或按台名搜索。搜索词会发送给 Radio Browser 主目录 `de1.api.radio-browser.info`，主目录不可用时可能发给备用目录 `nl1.api.radio-browser.info`。浏览和搜索不需要开放任意域名。收听时，管理员需单独开启「自动允许公网 HTTPS 播放请求」；这项权限不限于两个目录域名，请只对可信来源开启。仅支持 HTTPS 443 直连 MP3 直播，不支持 HLS 或重定向。目录状态可能滞后。
+
+`radio-v0.1.0` 从私仓 `services/radio/manifest.json` 和 `services/radio/README.md` 取清单与说明，构建 `radio@0.1.0`，将 `target/release/radio` 作为 `worker` 放入两个架构的发行包。官方市场安装无需自行打包。仅部署者离线签署时，核对 `SHA256SUMS`、`REVISION` 和 `radio/README.md` 后，在解压目录用 Node ≥ 22 执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --radio`。私钥须为仓库外权限 0600 的部署者 Ed25519 密钥，不能用于官方目录。`--radio` 不接收域名或 `--no-lyrics`。
+
 **MusicNest** 的 `browse.hosts` 和 `host` 选项均留空，模板不能直接安装。下载匹配架构的 Release，核对 `SHA256SUMS`、`REVISION` 和包内说明后，由部署者在解压目录执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --musicnest library.example.org`。示例域名须替换为唯一获授权的 HTTPS 反代域名，反代只允许获授权 Core 访问。使用仓库外、权限 0600 的部署者 Ed25519 私钥；变更域名须重新签署。服务许可见 `musicnest/THIRD-PARTY.txt`。工作流不接收域名或部署者密钥。
 
-在本仓库 `main` 手动运行 [service.yml](https://github.com/ca-x/yunn-plugins-releases/actions/workflows/service.yml)，填写私有源码 `tag`（如 `lyrics-v0.1.0` 或 `netease-v0.1.1`）及其对应的完整 40 位提交 `revision`：
+在本仓库 `main` 手动运行 [service.yml](https://github.com/ca-x/yunn-plugins-releases/actions/workflows/service.yml)，填写私有源码 `tag`（如 `radio-v0.1.0`、`lyrics-v0.1.0` 或 `netease-v0.1.1`）及其对应的完整 40 位提交 `revision`：
 
 1. 先跑 `check`。用 `rust:1.100-bookworm` 和锁定依赖测试、构建双架构 worker，检查清单、许可、打包工具和源码提交，不创建 Release 或签发目录。网易云音乐和 MusicNest 的 `browse.lyrics: true` 只表示可为该音源的曲目返回歌词，与独立的 `lyricSearch` 不同。不得使用离线兼容选项 `--no-lyrics` 构建市场包。
 2. 核对结果后使用相同输入跑 `publish`。先匿名检查对应最低版本的 Core 镜像已公开 Linux amd64、arm64 双架构，再重新构建、校验并创建独立 Release。MusicNest 到此结束；其余服务须通过下述独立签发才在市场生效。
 3. `renew` 仅供市场插件续期；MusicNest 会在进入签名环境前被拒绝。
+
+广播发版示例（在私有源码仓库中运行，确保远端不可移动标签已就绪）：
+
+```sh
+tag=radio-v0.1.0
+revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+gh workflow run service.yml -R ca-x/yunn-plugins-releases --ref main -f tag="$tag" -f revision="$revision" -f mode=check
+```
+
+命令只提交任务，不等待运行结果。确认 `check` 成功、两份包和最低 Core 双架构镜像均已核对后，沿用同一 `revision`：
+
+```sh
+gh workflow run service.yml -R ca-x/yunn-plugins-releases --ref main -f tag="$tag" -f revision="$revision" -f mode=publish
+```
 
 服务流水线本地验证（模拟镜像清单、合成包和临时目录内的一次性测试密钥，不需要线上服务或正式私钥）：
 

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Immutable private tag (lx, mygo, netease, lyrics or musicnest template, e.g. lyrics-v0.1.0)
+        description: Immutable private tag (lx, mygo, netease, radio, lyrics or musicnest template, e.g. radio-v0.1.0)
         required: true
         type: string
       revision:
@@ -93,6 +93,22 @@ jobs:
           cp "$SLUG/manifest.json" "$SLUG/$NOTICE" "staging/$SLUG/"
           printf '%s\n' "$SOURCE" > staging/REVISION
           tar -czf "$RELEASE_DIR/$TAG-linux-$(uname -m).tar.gz" -C staging .
+      - name: Check --radio packaging from source without a signing key
+        if: needs.resolve.outputs.slug == 'radio'
+        working-directory: private/services
+        run: |
+          docker run --rm -i --network=none --read-only -v "$PWD/staging:/work:ro" -w /work \
+            node:22-bookworm-slim node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { packageFiles } from './pack.mjs';
+          const { manifest, dir, notice } = packageFiles('--radio');
+          assert.deepEqual(manifest, JSON.parse(readFileSync('radio/manifest.json')));
+          assert.equal(notice, 'README.md');
+          assert.deepEqual(readFileSync(new URL(notice, dir)), readFileSync('radio/README.md'));
+          assert.throws(() => packageFiles('--radio', 'example.org'));
+          assert.throws(() => packageFiles('--radio', '--no-lyrics'));
+          JS
       - name: Verify native worker, manifest, license and source revision
         run: python3 -B .github/ci/service.py verify "$(uname -m)"
       - uses: actions/upload-artifact@v4

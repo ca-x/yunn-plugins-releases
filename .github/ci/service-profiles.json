@@ -22,6 +22,14 @@
     "lyrics": true,
     "notes": "可匿名使用或在插件设置中扫码登录。按来源选择是否自动允许播放域名。仅播放平台明确授权的整曲，不支持试听或 DRM。"
   },
+  "radio": {
+    "market": true,
+    "name": "世界电台 / Radio Browser",
+    "notice": "README.md",
+    "core": "0.3.62",
+    "radioDirectoryHosts": ["de1.api.radio-browser.info", "fi1.api.radio-browser.info"],
+    "notes": "浏览热门电台或按台名搜索。搜索词会发送到 Radio Browser。收听需另行允许公网 HTTPS 播放请求，仅支持 HTTPS 直连 MP3 直播。"
+  },
   "lyrics": {
     "market": true,
     "name": "附加歌词源 / Additional lyric sources",
