@@ -33,7 +33,7 @@ class ServiceTest(unittest.TestCase):
         refs = []
         for slug, core, notice in [('lx', '0.3.44', 'rquickjs.txt'), ('mygo', '0.3.49', 'rquickjs.txt'),
                                    ('netease', '0.3.52', 'README.md'), ('musicnest', '0.3.52', 'THIRD-PARTY.txt'),
-                                   ('lyrics', '0.3.54', 'README.md'), ('radio', '0.3.62', 'README.md')]:
+                                   ('lyrics', '0.3.54', 'README.md'), ('radio', '0.3.63', 'README.md')]:
             tag = slug + '-v0.1.0'
             refs.append(f'{SOURCE} refs/tags/{tag}')
             name, number, profile = service.resolve(tag, SOURCE, 'publish')
@@ -54,7 +54,7 @@ class ServiceTest(unittest.TestCase):
             service.check_core(service.PROFILES[slug])
         inspect.assert_not_called()
         for slug, core in [('netease', '0.3.54'), ('musicnest', '0.3.52'), ('lyrics', '0.3.54'),
-                           ('radio', '0.3.62')]:
+                           ('radio', '0.3.63')]:
             images = [{'platform': {'os': 'linux', 'architecture': arch}} for arch in ('amd64', 'arm64')]
             inspect.return_value = json.dumps({'manifests': images[:1]})
             with self.assertRaisesRegex(ValueError, 'both Linux'):
@@ -72,7 +72,7 @@ class ServiceTest(unittest.TestCase):
                 service.main()
             result = dict(line.split('=', 1) for line in output.getvalue().splitlines())
             self.assertEqual(result['market'], 'true')
-            core = '0.3.62' if tag.startswith('radio-') else '0.3.54'
+            core = '0.3.63' if tag.startswith('radio-') else '0.3.54'
             self.assertIn('Core ≥ ' + core, result['notes'])
             if tag.startswith('lyrics-'):
                 self.assertEqual(result['title'], LYRICS['name'])

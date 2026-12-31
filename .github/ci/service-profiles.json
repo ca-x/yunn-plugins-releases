@@ -26,7 +26,7 @@
     "market": true,
     "name": "世界电台 / Radio Browser",
     "notice": "README.md",
-    "core": "0.3.62",
+    "core": "0.3.63",
     "radioDirectoryHosts": ["de1.api.radio-browser.info", "fi1.api.radio-browser.info"],
     "notes": "浏览热门电台或按台名搜索。搜索词会发送到 Radio Browser。收听需另行允许公网 HTTPS 播放请求，仅支持 HTTPS 直连 MP3 直播。"
   },

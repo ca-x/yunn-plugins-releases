@@ -60,7 +60,7 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 | `lx-v*` | `tech.yunn.lx` | 0.3.44 | 官方市场 · 洛雪 · LX |
 | `mygo-v*` | `tech.yunn.mygo` | 0.3.49 | 官方市场 · MyGo Music；离线打包加 `--mygo` |
 | `netease-v*` | `tech.yunn.netease` | 0.1.2 保持登录需 0.3.59，临时登录需 0.3.54 | 官方市场 · 网易云音乐 / NetEase Cloud Music |
-| `radio-v*` | `tech.yunn.radio` | 0.3.62 | 官方市场 · 世界电台 / Radio Browser；离线打包加 `--radio` |
+| `radio-v*` | `tech.yunn.radio` | 0.3.63 | 官方市场 · 世界电台 / Radio Browser；离线打包加 `--radio` |
 | `lyrics-v*` | `tech.yunn.lyrics` | 0.3.54 | 官方市场 · 附加歌词源 / Additional lyric sources；离线打包加 `--lyrics` |
 | `musicnest-v*` | `tech.yunn.musicnest` | 0.3.52 | **仅通用发行模板，部署者签署，不进官方市场** |
 
