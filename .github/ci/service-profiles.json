@@ -54,6 +54,14 @@
     "lyricStyles": {"version": 1},
     "notes": "桌面和 Android 客户端 ≥ 0.3.66。安装后，普通用户可在全屏歌词、设置或桌面歌词中选择效果。默认使用本地经典样式，无需联网搜词。"
   },
+  "players": {
+    "market": true,
+    "name": "播放器主题 / Player themes",
+    "notice": "README.md",
+    "core": "0.3.71",
+    "playerThemes": {"version": 1},
+    "notes": "桌面和 Android 客户端 ≥ 0.3.67。安装后，播放页的主题选择器增加八款主题。客户端保留内置的默认封面界面。"
+  },
   "musicnest": {
     "market": false,
     "name": "MusicNest",

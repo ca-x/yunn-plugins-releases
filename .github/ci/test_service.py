@@ -22,6 +22,8 @@ LYRICS = dict(id='tech.yunn.lyrics', name='附加歌词源 / Additional lyric so
               protocol=2, request=['ui'], settings=[], lyricSearch=dict(version=1, sources=LYRIC_SOURCES))
 STYLES = dict(id='tech.yunn.lyricstyles', name='歌词效果 / Lyric styles', version='0.1.0',
               protocol=2, request=['ui'], settings=[], lyricStyles=dict(version=1))
+PLAYERS = dict(id='tech.yunn.players', name='播放器主题 / Player themes', version='0.1.0',
+               protocol=2, request=['ui'], settings=[], playerThemes=dict(version=1))
 RADIO = dict(id='tech.yunn.radio', name='世界电台 / Radio Browser', version='0.1.0', protocol=2,
              request=['ui'], settings=[], browse=dict(actions=['search'], metadataProbe=True,
                  hosts=['de1.api.radio-browser.info', 'fi1.api.radio-browser.info']),
@@ -50,7 +52,7 @@ class ServiceTest(unittest.TestCase):
         for slug, core, notice in [('lx', '0.3.44', 'rquickjs.txt'), ('mygo', '0.3.49', 'rquickjs.txt'),
                                    ('netease', '0.3.52', 'README.md'), ('musicnest', '0.3.52', 'THIRD-PARTY.txt'),
                                    ('lyrics', '0.3.54', 'README.md'), ('radio', '0.3.63', 'README.md'),
-                                   ('lyricstyles', '0.3.70', 'README.md')]:
+                                   ('lyricstyles', '0.3.70', 'README.md'), ('players', '0.3.71', 'README.md')]:
             tag = slug + '-v0.1.0'
             refs.append(f'{SOURCE} refs/tags/{tag}')
             name, number, profile = service.resolve(tag, SOURCE, 'publish')
@@ -71,7 +73,7 @@ class ServiceTest(unittest.TestCase):
             service.check_core(service.PROFILES[slug])
         inspect.assert_not_called()
         for slug, core in [('netease', '0.3.54'), ('musicnest', '0.3.52'), ('lyrics', '0.3.54'),
-                           ('radio', '0.3.63'), ('lyricstyles', '0.3.70')]:
+                           ('radio', '0.3.63'), ('lyricstyles', '0.3.70'), ('players', '0.3.71')]:
             images = [{'platform': {'os': 'linux', 'architecture': arch}} for arch in ('amd64', 'arm64')]
             inspect.return_value = json.dumps({'manifests': images[:1]})
             with self.assertRaisesRegex(ValueError, 'both Linux'):
@@ -257,7 +259,8 @@ class ServiceTest(unittest.TestCase):
 class NativePagesTest(unittest.TestCase):
     @patch('service.check_core')
     def test_only_native_market_releases_defer_image_gate_until_after_packaging(self, gate):
-        for tag, core in [('radio-v0.2.2', '0.3.69'), ('lyrics-v0.1.1', '0.3.70'), ('lyricstyles-v0.1.0', '0.3.70')]:
+        for tag, core in [('radio-v0.2.2', '0.3.69'), ('lyrics-v0.1.1', '0.3.70'),
+                          ('lyricstyles-v0.1.0', '0.3.70'), ('players-v0.1.0', '0.3.71')]:
             self.env['TAG'] = tag
             gate.reset_mock()
             with patch('service.subprocess.check_output', return_value=''):
@@ -337,56 +340,71 @@ class NativePagesTest(unittest.TestCase):
             service.main()
             return output.getvalue()
 
-    def test_lyricstyles_policy_has_no_worker_legacy_version_or_playback_slot(self):
-        self.env['TAG'] = 'lyricstyles-v0.1.0'
-        outputs = dict(line.split('=', 1) for line in self.command('resolve', 'check').splitlines())
-        self.assertEqual(outputs['title'], STYLES['name'])
-        for field in ('native', 'page_only', 'market'):
-            self.assertEqual(outputs[field], 'true')
-        self.assertEqual(outputs['packer'], '')
-        self.assertNotIn('5001', outputs['notes'])
-        self.assertIn('Core ≥ 0.3.70', outputs['notes'])
-        self.assertIn('客户端 ≥ 0.3.66', outputs['notes'])
-        for mode in ('check', 'publish', 'renew'):
-            for number in ('0.0.99', '0.01.0', '0.1.100000'):
+    def test_page_only_policy_has_no_worker_legacy_version_or_playback_slot(self):
+        for slug, manifest, core, client in [('lyricstyles', STYLES, '0.3.70', '0.3.66'),
+                                             ('players', PLAYERS, '0.3.71', '0.3.67')]:
+            self.env['TAG'] = f'{slug}-v0.1.0'
+            outputs = dict(line.split('=', 1) for line in self.command('resolve', 'check').splitlines())
+            self.assertEqual(outputs['slug'], slug)
+            self.assertEqual(outputs['title'], manifest['name'])
+            for field in ('native', 'page_only', 'market'):
+                self.assertEqual(outputs[field], 'true')
+            self.assertEqual(outputs['packer'], '')
+            self.assertNotIn('5001', outputs['notes'])
+            self.assertIn('Core ≥ ' + core, outputs['notes'])
+            self.assertIn('客户端 ≥ ' + client, outputs['notes'])
+            for mode in ('check', 'publish', 'renew'):
+                for number in ('0.0.99', '0.01.0', '0.1.100000'):
+                    with self.assertRaises(ValueError):
+                        service.resolve(f'{slug}-v{number}', SOURCE, mode)
+                with self.assertRaisesRegex(ValueError, 'unsupported worker'):
+                    self.command('worker', mode, 'x86_64')
                 with self.assertRaises(ValueError):
-                    service.resolve('lyricstyles-v' + number, SOURCE, mode)
-            with self.assertRaisesRegex(ValueError, 'unsupported worker'):
-                self.command('worker', mode, 'x86_64')
-            with self.assertRaises(ValueError):
-                self.command('reuse', mode)
-        service.check_new_release('lyricstyles', '0.1.0', ['lyrics-v0.1.1'])
-        with self.assertRaisesRegex(ValueError, 'increase'):
-            service.check_new_release('lyricstyles', '0.1.0', ['lyricstyles-v0.1.0'])
+                    self.command('reuse', mode)
+            service.check_new_release(slug, '0.1.0', ['lyrics-v0.1.1'])
+            with self.assertRaisesRegex(ValueError, 'increase'):
+                service.check_new_release(slug, '0.1.0', [self.env['TAG']])
 
-    def test_lyricstyles_exact_manifest(self):
-        service.check_manifest(STYLES, 'lyricstyles', '0.1.0')
-        for change in [dict(id=LYRICS['id']), dict(name=LYRICS['name']), dict(version='0.1.1'),
-                       dict(protocol=2.0), dict(request=['ui', 'player.transport']), dict(settings=[{}]),
-                       dict(lyricSearch=LYRICS['lyricSearch']), dict(browse={}), dict(editor=None),
-                       dict(autoHosts={}), dict(native=[]), dict(sha256=''), dict(lyricStyles=None),
-                       dict(lyricStyles={'version': 1, 'sources': []}), dict(lyricStyles={'version': True}),
-                       dict(lyricStyles={'version': 1.0}), dict(lyricStyles={'version': 2})]:
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                service.check_manifest(dict(STYLES, **change), 'lyricstyles', '0.1.0')
-        with self.assertRaises(ValueError):
-            service.check_manifest(dict(LYRICS, lyricStyles={'version': 1}), 'lyrics', '0.1.0')
+    def test_page_only_exact_manifest_and_mutually_exclusive_capabilities(self):
+        for slug, manifest, field, other in [('lyricstyles', STYLES, 'lyricStyles', 'playerThemes'),
+                                             ('players', PLAYERS, 'playerThemes', 'lyricStyles')]:
+            service.check_manifest(manifest, slug, '0.1.0')
+            for change in [dict(id=LYRICS['id']), dict(name=LYRICS['name']), dict(version='0.1.1'),
+                           dict(protocol=2.0), dict(request=['ui', 'player.transport']), dict(settings=[{}]),
+                           dict(lyricSearch=LYRICS['lyricSearch']), dict(browse={}), dict(editor=None),
+                           dict(autoHosts={}), dict(native=[]), dict(sha256=''), dict(worker=False),
+                           {field: None}, {field: {'version': 1, 'sources': []}}, {field: {'version': True}},
+                           {field: {'version': 1.0}}, {field: {'version': 2}}, {other: {'version': 1}}]:
+                with self.subTest(slug=slug, change=change), self.assertRaises(ValueError):
+                    service.check_manifest(dict(manifest, **change), slug, '0.1.0')
+            swapped = manifest.copy()
+            swapped[other] = swapped.pop(field)
+            with self.assertRaises(ValueError):
+                service.check_manifest(swapped, slug, '0.1.0')
+            with self.assertRaises(ValueError):
+                service.check_manifest({**LYRICS, field: {'version': 1}}, 'lyrics', '0.1.0')
+
+    def test_lyricstyles_page_only_archive(self):
+        self.check_page_only_archive('lyricstyles', STYLES)
+
+    def test_players_page_only_archive(self):
+        self.check_page_only_archive('players', PLAYERS)
 
     @patch('service.subprocess.run')
-    def test_lyricstyles_stages_only_data_and_verifies_one_archive_under_both_names(self, verifier):
-        self.env['TAG'] = self.tag = 'lyricstyles-v0.1.0'
-        src = self.base/'services/lyricstyles'
+    def check_page_only_archive(self, slug, manifest, verifier):
+        self.env['TAG'] = self.tag = f'{slug}-v0.1.0'
+        src = self.base/'services'/slug
         src.mkdir(parents=True)
-        (src/'manifest.json').write_bytes(json.dumps(STYLES).encode())
+        (src/'manifest.json').write_bytes(json.dumps(manifest).encode())
         (src/'README.md').symlink_to('manifest.json')
         with self.assertRaisesRegex(ValueError, 'README.md'):
             self.command('page-data', 'check', str(src.parent))
         (src/'README.md').unlink()
         (src/'README.md').write_bytes(b'notice')
-        (self.pages/'radio').rename(self.pages/'lyricstyles')
+        (self.pages/'radio').rename(self.pages/slug)
         self.command('page-data', 'check', str(src.parent))
         self.assertEqual({p.name for p in (self.base/'page-data').iterdir()}, {'manifest.json', 'README.md'})
-        for extra in (self.base/'page-data/pack.mjs', self.pages/'lyricstyles/worker'):
+        for extra in (self.base/'page-data/pack.mjs', self.pages/slug/'worker'):
             extra.write_bytes(b'extra')
             with self.assertRaisesRegex(ValueError, 'unexpected page-only inputs'):
                 self.command('assemble', 'publish')
@@ -398,47 +416,51 @@ class NativePagesTest(unittest.TestCase):
         self.assertEqual(x86.read_bytes(), arm.read_bytes())
         with tarfile.open(x86) as tar:
             self.assertEqual({m.name: tar.extractfile(m).read() for m in tar}, {
-                './REVISION': (SOURCE + '\n').encode(), './lyricstyles/README.md': b'notice',
-                './lyricstyles/manifest.json': json.dumps(STYLES).encode(),
-                **{f'./lyricstyles/{k}': v for k, v in self.entries.items()}})
+                './REVISION': (SOURCE + '\n').encode(), f'./{slug}/README.md': b'notice',
+                f'./{slug}/manifest.json': json.dumps(manifest).encode(),
+                **{f'./{slug}/{k}': v for k, v in self.entries.items()}})
         for mode in ('publish', 'renew'):
             self.assertEqual(self.command('verify', mode), '')
             argv = verifier.call_args.args[0]
-            self.assertEqual(argv[:4], [self.base/'page-tool/native-pages', 'verify', 'lyricstyles', '0.1.0'])
+            self.assertEqual(argv[:4], [self.base/'page-tool/native-pages', 'verify', slug, '0.1.0'])
             self.assertEqual(len(argv), 5)
         with self.assertRaisesRegex(ValueError, 'original release'):
             self.command('assemble', 'renew')
         with self.assertRaisesRegex(ValueError, 'both architectures'):
             self.command('verify', 'publish', 'x86_64')
         (self.base/'page-data/README.md').write_bytes(b'different')
-        arm.write_bytes(service.page_archive(self.base, 'lyricstyles', '0.1.0', SOURCE))
+        arm.write_bytes(service.page_archive(self.base, slug, '0.1.0', SOURCE))
         with self.assertRaisesRegex(ValueError, 'archives differ'):
             self.command('verify', 'publish')
         arm.unlink()
         with self.assertRaisesRegex(ValueError, 'archive size or file'):
             self.command('verify', 'renew')
 
+    def test_page_only_rejects_worker_packer_bad_metadata_or_incomplete_pair_before_verifier(self):
+        for slug, manifest in [('lyricstyles', STYLES), ('players', PLAYERS)]:
+            with self.subTest(slug=slug):
+                self.check_invalid_page_archives(slug, json.dumps(manifest).encode())
+
     @patch('service.subprocess.run')
-    def test_lyricstyles_rejects_worker_packer_bad_metadata_or_incomplete_pair_before_verifier(self, verifier):
-        self.tag = 'lyricstyles-v0.1.0'
-        manifest = json.dumps(STYLES).encode()
-        valid = {'REVISION': (SOURCE + '\n').encode(), 'lyricstyles/README.md': b'notice',
-                 'lyricstyles/manifest.json': manifest, **{f'lyricstyles/{k}': v for k, v in self.entries.items()}}
+    def check_invalid_page_archives(self, slug, manifest, verifier):
+        self.tag = f'{slug}-v0.1.0'
+        valid = {'REVISION': (SOURCE + '\n').encode(), f'{slug}/README.md': b'notice',
+                 f'{slug}/manifest.json': manifest, **{f'{slug}/{k}': v for k, v in self.entries.items()}}
         invalid = [[item for item in valid.items() if item[0] != missing] for missing in valid]
-        invalid.append([*valid.items(), ('lyricstyles/desktop.nshpkg', b'duplicate')])
+        invalid.append([*valid.items(), (f'{slug}/desktop.nshpkg', b'duplicate')])
         for key, data in [('pack.mjs', self.packer), ('worker', b'ELF'), ('README.md', b'extra'),
-                          ('lyricstyles/worker', b'ELF'), ('lyricstyles/pages.pub', b'root'),
-                          ('lyricstyles/desktop.nshpkg', bytes(65537)), ('lyricstyles/android.nshpkg', None),
-                          ('lyricstyles/README.md', bytes(1048577)), ('REVISION', b'b'*40 + b'\n'),
-                          ('lyricstyles/manifest.json', b' ' * 32768 + manifest),
-                          ('lyricstyles/manifest.json', b'{"settings": [],' + manifest[1:])]:
+                          (f'{slug}/worker', b'ELF'), (f'{slug}/pages.pub', b'root'),
+                          (f'{slug}/desktop.nshpkg', bytes(65537)), (f'{slug}/android.nshpkg', None),
+                          (f'{slug}/README.md', bytes(1048577)), ('REVISION', b'b'*40 + b'\n'),
+                          (f'{slug}/manifest.json', b' ' * 32768 + manifest),
+                          (f'{slug}/manifest.json', b'{"settings": [],' + manifest[1:])]:
             invalid.append({**valid, key: data}.items())
         for entries in invalid:
             with self.assertRaises(ValueError):
-                service.verify(self.archive('x86_64', entries), 'x86_64', SOURCE, 'lyricstyles', '0.1.0', tool='never')
-        oversized = self.archive('x86_64', [('lyricstyles/README.md', bytes(4 << 20))])
+                service.verify(self.archive('x86_64', entries), 'x86_64', SOURCE, slug, '0.1.0', tool='never')
+        oversized = self.archive('x86_64', [(f'{slug}/README.md', bytes(4 << 20))])
         with self.assertRaisesRegex(ValueError, 'gzip framing or size'):
-            service.verify(oversized, 'x86_64', SOURCE, 'lyricstyles', '0.1.0', tool='never')
+            service.verify(oversized, 'x86_64', SOURCE, slug, '0.1.0', tool='never')
         verifier.assert_not_called()
 
     @patch('service.subprocess.run')
@@ -476,7 +498,7 @@ class NativePagesTest(unittest.TestCase):
             self.assertEqual(service.reuse_request('', slug, first, 'publish'), (None, {}))
             with self.assertRaises(ValueError):
                 service.reuse_request(first + pins, slug, first, 'check')
-            if slug in ('musicnest', 'lyrics', 'lyricstyles'):
+            if slug in ('musicnest', 'lyrics', 'lyricstyles', 'players'):
                 for mode in ('check', 'publish'):
                     with self.assertRaises(ValueError):
                         service.reuse_request(first + pins, slug, '2.0.0', mode)

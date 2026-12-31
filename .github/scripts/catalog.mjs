@@ -14,9 +14,9 @@ const id = `tech.yunn.${slug}`;
 const { name } = profiles[slug];
 const parts = version.split('.').map(Number);
 assert(parts.join('.') === version && parts.every(n => n <= 0xffffffff));
-const pageOnly = slug === 'lyricstyles';
+const pageOnly = 'lyricStyles' in profiles[slug] || 'playerThemes' in profiles[slug];
 if (pageOnly) {
-  assert((parts[0] > 0 || parts[1] > 0) && parts.every(n => n < 100000), 'Invalid lyricstyles version');
+  assert((parts[0] > 0 || parts[1] > 0) && parts.every(n => n < 100000), `Invalid ${slug} version`);
 }
 const file = 'services-v2.json';
 const envelope = JSON.parse(readFileSync(file));

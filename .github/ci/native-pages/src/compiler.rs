@@ -1,6 +1,6 @@
 //! Single-module compiler and disposable local builds. No access to CI keys.
 use crate::{
-    DEFAULT_SERVICES, EFFECTS, LYRIC_STYLES, LYRICS, MAX_RAW, app, package, read, stage, supported,
+    DEFAULT_SERVICES, EFFECTS, LYRICS, MAX_RAW, app, package, page_only, read, stage, supported,
 };
 use anyhow::{Context, Result, ensure};
 use nsh_package::{App, SecretKey};
@@ -63,15 +63,15 @@ fn effects_page(native: &Path) -> Result<App> {
 
 // No worker or additional capabilities. Decode the original bytes (not a
 // reserialized Value) so duplicate fields at either level are also rejected.
-fn lyric_styles_page(raw: &[u8]) -> Result<App> {
+fn page_only_app(raw: &[u8], slug: &str, name: &str) -> Result<App> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct Styles {
+    struct Capability {
         version: u8,
     }
 
     #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    #[serde(deny_unknown_fields)]
     struct Manifest {
         id: String,
         name: String,
@@ -79,39 +79,43 @@ fn lyric_styles_page(raw: &[u8]) -> Result<App> {
         protocol: u8,
         request: Vec<String>,
         settings: Vec<()>,
-        lyric_styles: Styles,
+        // The caller checks the slug-specific field. Aliasing the two names
+        // here makes Serde reject a manifest declaring both as a duplicate.
+        #[serde(rename = "lyricStyles", alias = "playerThemes")]
+        capability: Capability,
     }
 
     let manifest: Manifest = serde_json::from_slice(raw)
         .ok()
-        .context("cannot decode lyricstyles manifest")?;
+        .context("cannot decode page-only manifest")?;
     ensure!(
-        manifest.id == "tech.yunn.lyricstyles"
-            && manifest.name == "歌词效果 / Lyric styles"
+        manifest.id == format!("tech.yunn.{slug}")
+            && manifest.name == name
             && manifest.protocol == 2
             && manifest.request == ["ui"]
             && manifest.settings.is_empty()
-            && manifest.lyric_styles.version == 1,
-        "expected a page-only lyricStyles v1 service"
+            && manifest.capability.version == 1,
+        "expected a page-only {slug} v1 service"
     );
-    app(LYRIC_STYLES, &manifest.version)
+    app(slug, &manifest.version)
 }
 
 fn service_page(service: &Path, slug: &str) -> Result<App> {
     let raw = read(&service.join("manifest.json"), 32768)?;
     let manifest: Value = serde_json::from_slice(&raw)?;
-    if slug == LYRIC_STYLES {
+    if let Some((capability, name)) = page_only(slug) {
         // Serde structs also accept positional arrays. Require named objects.
         ensure!(
-            manifest["lyricStyles"].is_object(),
-            "expected lyricStyles object"
+            manifest[capability].is_object(),
+            "expected {capability} object"
         );
-        return lyric_styles_page(&raw);
+        return page_only_app(&raw, slug, name);
     }
     ensure!(
         manifest["id"] == format!("tech.yunn.{slug}")
             && manifest["protocol"] == 2
             && manifest.get("lyricStyles").is_none()
+            && manifest.get("playerThemes").is_none()
             && manifest.get("native").is_none(),
         "unexpected service manifest"
     );

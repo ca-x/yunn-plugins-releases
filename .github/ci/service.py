@@ -19,7 +19,8 @@ PROFILES = json.loads(Path(__file__).with_name('service-profiles.json').read_byt
 MACHINES = {'x86_64': 62, 'aarch64': 183}  # Linux ELF e_machine
 NATIVE_FROM = {'netease': (0, 2, 3), 'lx': (1, 2, 3), 'mygo': (0, 1, 2),
                'musicnest': (0, 1, 1), 'radio': (0, 2, 1), 'lyrics': (0, 1, 1),
-               'lyricstyles': (0, 1, 0)}
+               'lyricstyles': (0, 1, 0), 'players': (0, 1, 0)}
+PAGE_CAPABILITIES = frozenset({'lyricStyles', 'playerThemes'})
 PAGES = ('desktop.nshpkg', 'android.nshpkg')
 # Operators run this file with their own key. Review changes here before shipping.
 PACK_SHA256 = 'b1af28b1bbb580b86a72de2cae9620867400129f4fee363335e97270b23363ce'
@@ -30,7 +31,7 @@ def has_pages(slug, number):
 
 
 def page_only(slug):
-    return 'lyricStyles' in PROFILES[slug]
+    return not PAGE_CAPABILITIES.isdisjoint(PROFILES[slug])
 
 
 def resolve(tag, source, mode):
@@ -67,7 +68,7 @@ def resolve(tag, source, mode):
 def check_core(profile):
     # Match the Core publisher's anonymous multi-platform visibility check.
     if not (profile.get('native') or profile.get('lyrics') or 'lyricSearch' in profile
-            or 'lyricStyles' in profile or 'radioDirectoryHosts' in profile):
+            or not PAGE_CAPABILITIES.isdisjoint(profile) or 'radioDirectoryHosts' in profile):
         return
     image = 'ghcr.io/ca-x/yunn-core:' + profile['core']
     with tempfile.TemporaryDirectory() as config:
@@ -140,13 +141,15 @@ def check_manifest(manifest, slug, number):
             and type(manifest.get('protocol')) is int
             and manifest['protocol'] == 2 and 'native' not in manifest, 'wrong service manifest')
     if page_only(slug):
+        # The trusted profile selects exactly one capability, never the private manifest.
+        capability, = PAGE_CAPABILITIES.intersection(profile)
         require(has_pages(slug, number) and max(version('v' + number)) < 100_000
-                and set(manifest) == {'id', 'name', 'version', 'protocol', 'request', 'settings', 'lyricStyles'}
+                and set(manifest) == {'id', 'name', 'version', 'protocol', 'request', 'settings', capability}
                 and manifest['request'] == ['ui'] and manifest['settings'] == []
-                and manifest['lyricStyles'] == profile['lyricStyles']
-                and type(manifest['lyricStyles']['version']) is int, 'expected page-only lyricStyles v1 manifest')
+                and manifest[capability] == profile[capability]
+                and type(manifest[capability]['version']) is int, f'expected page-only {capability} v1 manifest')
         return
-    require('lyricStyles' not in manifest, 'unexpected lyricStyles on worker service')
+    require(PAGE_CAPABILITIES.isdisjoint(manifest), 'unexpected page-only capability on worker service')
     if 'lyricSearch' in profile:
         # Both the original worker and the native picker are independent of playback.
         require(set(manifest) == {'id', 'name', 'version', 'protocol', 'request', 'settings', 'lyricSearch'}

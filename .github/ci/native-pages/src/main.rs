@@ -20,10 +20,11 @@ mod signing;
 mod tests;
 
 // Keep `dev SERVICES OUT` compatible with the original five-service checkout.
-// Lyrics, lyric styles and the separately released effects page are opt-in.
+// Lyrics, presentation-only services and the separate effects page are opt-in.
 const DEFAULT_SERVICES: [&str; 5] = ["netease", "lx", "mygo", "musicnest", "radio"];
 const LYRICS: &str = "lyrics";
 const LYRIC_STYLES: &str = "lyricstyles";
+const PLAYERS: &str = "players";
 const EFFECTS: &str = "effects";
 const HOSTS: [(&str, &str); 2] = [
     ("desktop.nshpkg", "tech.yunn.desktop"),
@@ -43,8 +44,19 @@ fn dev_root(file: &Path) -> Result<PublicKey> {
     Ok(PublicKey::from_base64(std::str::from_utf8(&bytes)?)?)
 }
 
+/// The only allowed capability and display name for a workerless service.
+fn page_only(slug: &str) -> Option<(&'static str, &'static str)> {
+    match slug {
+        LYRIC_STYLES => Some(("lyricStyles", "歌词效果 / Lyric styles")),
+        PLAYERS => Some(("playerThemes", "播放器主题 / Player themes")),
+        _ => None,
+    }
+}
+
 fn supported(slug: &str) -> bool {
-    DEFAULT_SERVICES.contains(&slug) || matches!(slug, LYRICS | LYRIC_STYLES | EFFECTS)
+    DEFAULT_SERVICES.contains(&slug)
+        || matches!(slug, LYRICS | EFFECTS)
+        || page_only(slug).is_some()
 }
 
 /// Base 100,000 preserves semantic version ordering. Offset by one so even
@@ -65,8 +77,8 @@ fn app(slug: &str, version: &str) -> Result<App> {
         "lyrics pages require version 0.1.1 or newer"
     );
     ensure!(
-        slug != LYRIC_STYLES || components >= [0, 1, 0],
-        "lyricstyles pages require version 0.1.0 or newer"
+        page_only(slug).is_none() || components >= [0, 1, 0],
+        "{slug} pages require version 0.1.0 or newer"
     );
     let build = components.into_iter().fold(0, |b, n| b * 100_000 + n);
     Ok(App {
@@ -105,8 +117,8 @@ fn verify(dir: &Path, expected: &App, root: PublicKey) -> Result<()> {
 /// Mirror `plugins/native_page.rs` and require one identical compiled module and
 /// one ephemeral signing key across hosts. Never evaluate the verified source.
 fn verified_module(dir: &Path, expected: &App, root: PublicKey) -> Result<String> {
-    // A lyric styles payload consists solely of the two host packages below.
-    if expected.name == LYRIC_STYLES {
+    // Workerless payloads consist solely of the two host packages below.
+    if page_only(&expected.name).is_some() {
         ensure!(
             dir.symlink_metadata()?.is_dir(),
             "expected a page directory"
@@ -115,7 +127,7 @@ fn verified_module(dir: &Path, expected: &App, root: PublicKey) -> Result<String
             let name = entry?.file_name();
             ensure!(
                 HOSTS.iter().any(|(file, _)| name == *file),
-                "expected only the desktop and Android lyric styles pages"
+                "expected only the desktop and Android pages"
             );
         }
     }
@@ -252,7 +264,7 @@ fn main() -> Result<()> {
             signing::sign(slug, version, Path::new(file), Path::new(out))
         }
         _ => bail!(
-            "verify SLUG VERSION DIR [ROOT.pub] | compile BASE SLUG VERSION PAGE.js | dev BASE OUT [SLUG] (defaults to five playback services; dev SERVICES OUT lyrics | dev SERVICES OUT lyricstyles | dev REPO OUT effects) | prepare-effects VERSION CANDIDATE PAGE.js | sign SLUG VERSION PAGE.js OUT (signer only)"
+            "verify SLUG VERSION DIR [ROOT.pub] | compile BASE SLUG VERSION PAGE.js | dev BASE OUT [SLUG] (defaults to five playback services; dev SERVICES OUT lyrics | dev SERVICES OUT lyricstyles | dev SERVICES OUT players | dev REPO OUT effects) | prepare-effects VERSION CANDIDATE PAGE.js | sign SLUG VERSION PAGE.js OUT (signer only)"
         ),
     }
 }

@@ -6,6 +6,8 @@
 
 **歌词效果 / Lyric styles** 从 `lyricstyles-v0.1.0` 起单独发行，要求 **Core ≥ 0.3.70**、**桌面或 Android 客户端 ≥ 0.3.66**。管理员从官方市场安装后，有歌词读取权限的普通用户即可在全屏歌词、设置和桌面歌词（支持的平台）选择效果。默认仍是本地经典样式。它只负责显示，不依赖 `lyrics`、联网搜词或在线音源授权槽 5001。
 
+**播放器主题 / Player themes** 从 `players-v0.1.0` 起单独发行，要求 **Core ≥ 0.3.71**、**桌面或 Android 客户端 ≥ 0.3.67**。管理员从官方市场安装后，播放页的主题选择器增加八款主题。原生客户端保留内置的默认封面界面。插件只负责展示，不依赖歌词插件或在线音源授权槽 5001。
+
 ## 离线构建（不需要任何私钥）
 
 在本公开仓根目录，使用 Rust 1.100.0、已缓存的锁定依赖。私仓是同级的 `../yunn-plugins`。不要把正式密钥放入本机环境、源码目录、Cargo 或插件测试。
@@ -21,8 +23,10 @@ tool="$CARGO_TARGET_DIR/debug/native-pages"
 "$tool" verify radio 0.2.3 "$work/pages/radio" "$work/pages/pages.pub"
 "$tool" dev "$services" "$work/lyric-pages" lyrics
 "$tool" verify lyrics 0.1.1 "$work/lyric-pages/lyrics" "$work/lyric-pages/pages.pub"
-"$tool" dev "$services" "$work/style-pages" lyricstyles
-"$tool" verify lyricstyles 0.1.0 "$work/style-pages/lyricstyles" "$work/style-pages/pages.pub"
+for slug in lyricstyles players; do  # 也可以只指定其中一个
+  "$tool" dev "$services" "$work/$slug-pages" "$slug"
+  "$tool" verify "$slug" 0.1.0 "$work/$slug-pages/$slug" "$work/$slug-pages/pages.pub"
+done
 ```
 
 `dev` 每次生成临时开发根，所有请求的页验证通过后才把目录改名为指定输出（新目录或空目录）。仅输出 `pages.pub`（Base64 公钥）及 `<slug>/{desktop,android}.nshpkg`。私钥不落盘。重跑用新目录；即使输入没变，新证书和签名也会改变包摘要。开发包只供显式注入测试公钥的验证环境使用；正式 Core 和客户端不会接受它，**不要替换正式公钥**。
@@ -31,9 +35,9 @@ tool="$CARGO_TARGET_DIR/debug/native-pages"
 - `id = tech.yunn.<slug>.page`，版本精确等于清单的 `X.Y.Z`。每段为 0–99999 的规范十进制；`build = (X × 100000 + Y) × 100000 + Z + 1`，两个宿主一致。修复必须升版本，不能复用同版本旧包或从头签一份替换它。
 - 用 `nsh-package` 制包并校验证书、签名、文件表、宿主 `tech.yunn.desktop` / `tech.yunn.android`、API `1.0`、空权限 `{}`。只允许同一份 JS 源码、同一受限证书；不带字节码、资源、映射或额外运行时要求。每包 ≤ 64 KiB，解压前检查声明的原始总长 ≤ 256 KiB。
 
-## 歌词效果：纯页面发行
+## 歌词效果和播放器主题：纯页面发行
 
-`lyricstyles` 仅限官方 V2 市场。私仓输入只有 `services/lyricstyles/{manifest.json,README.md,native/Page.tsx}`，不加入 Cargo 工作区。以下是完整的 0.1.0 清单；后续只更新版本，保持 `styles.v1` 页面契约。不能附带 `sha256`、`native`、`lyricSearch`、设置项、播放能力或网络域名。
+`lyricstyles` 和 `players` 分别在官方 V2 市场发行。每次只取对应的 `services/<slug>/{manifest.json,README.md,native/Page.tsx}`，不加入 Cargo 工作区。以下是各自完整的 0.1.0 清单。每个插件只声明自己的展示能力，不能混用或附带 `sha256`、`native`、`lyricSearch`、设置项、播放能力或网络域名。`GetPage` 的 `revision` 分别固定为 `styles.v1`、`players.v1`，不写入清单或市场目录。
 
 ```json
 {
@@ -42,18 +46,28 @@ tool="$CARGO_TARGET_DIR/debug/native-pages"
 }
 ```
 
-沿用下方 `service.yml`，单独传 `lyricstyles-v0.1.0` 和对应的 40 位私仓提交，`reuse_worker` 必须留空。`check` 和 `publish` 仍构建公开可信工具、编译页面、验证双宿主，但跳过整个私仓 Worker 矩阵和部署者打包器。**没有 Worker，不提供部署者自签包**。同一份归档分别命名为 `lyricstyles-v0.1.0-linux-x86_64.tar.gz` 和 `lyricstyles-v0.1.0-linux-aarch64.tar.gz`。只允许 `REVISION` 及 `lyricstyles/` 下的 `manifest.json`、`README.md`、`desktop.nshpkg`、`android.nshpkg` 五个普通文件。`services-v2.json` 仍只追加标准条目，两架构摘要相同，不增加能力字段。`renew` 使用正式原包，不编译或重签页面。
+```json
+{
+  "id": "tech.yunn.players", "name": "播放器主题 / Player themes", "version": "0.1.0",
+  "protocol": 2, "request": ["ui"], "settings": [], "playerThemes": {"version": 1}
+}
+```
 
-沿用上面的开发包和变量，在公开仓根目录离线演练两份归档。这里的 `SOURCE` 仅为合成测试值；`verify` 的开发公钥只用于 `check`。核验正式页包时，将两个 `.nshpkg` 单独放在空目录中运行 `"$tool" verify lyricstyles 0.1.0 目录`，不传开发公钥。
+沿用下方 `service.yml`，单独传 `lyricstyles-v0.1.0` 或 `players-v0.1.0` 和对应的 40 位私仓提交，`reuse_worker` 必须留空。`check` 和 `publish` 仍构建公开可信工具、编译页面、验证双宿主，但跳过整个私仓 Worker 矩阵和部署者打包器。**没有 Worker，不提供部署者自签包**。
+
+同一份归档分别命名为 `<tag>-linux-x86_64.tar.gz` 和 `<tag>-linux-aarch64.tar.gz`。只允许 `REVISION` 及 `<slug>/` 下的 `manifest.json`、`README.md`、`desktop.nshpkg`、`android.nshpkg` 五个普通文件。`services-v2.json` 仍只追加标准条目，两架构摘要相同，不增加能力字段。`renew` 使用正式原包，不编译或重签页面。
+
+沿用上面的开发包和变量，在公开仓根目录离线演练两份归档。这里的 `SOURCE` 仅为合成测试值；`verify` 的开发公钥只用于 `check`。核验正式页包时，将两个 `.nshpkg` 单独放在空目录中运行 `"$tool" verify "$slug" 0.1.0 目录`，不传开发公钥。
 
 ```sh
 (
   set -eu
-  export RUNNER_TEMP="$work/styles-check" TAG=lyricstyles-v0.1.0 MODE=check REUSE_WORKER=''
+  slug=players  # 或 lyricstyles
+  export RUNNER_TEMP="$work/$slug-check" TAG="$slug-v0.1.0" MODE=check REUSE_WORKER=''
   export SOURCE=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa RELEASE_DIR="$RUNNER_TEMP/release"
   mkdir -p "$RELEASE_DIR" "$RUNNER_TEMP/page-tool"
   cp "$tool" "$RUNNER_TEMP/page-tool/native-pages"
-  cp -R "$work/style-pages" "$RUNNER_TEMP/pages"
+  cp -R "$work/$slug-pages" "$RUNNER_TEMP/pages"
   python3 -B .github/ci/service.py resolve
   python3 -B .github/ci/service.py page-data "$services"
   python3 -B .github/ci/service.py assemble
@@ -105,7 +119,7 @@ MusicNest 须改为唯一授权的自托管 HTTPS 域名。其他选择为 `--ne
 
 ### 仅改原生界面时复用旧 Worker（可选，默认关闭）
 
-`reuse_worker` 留空即按插件类型正常构建，**每个插件的首次原生发行均留空**。后续只有 `netease`、`lx`、`mygo`、`radio` 已有正式原生发行且进入签名目录后才可选用。MusicNest 无市场签名记录，`lyrics` 每次都须在 x86_64 和 aarch64 分别测试并编译 Worker，`lyricstyles` 没有 Worker，`renew` 只认原包，均不支持复用。
+`reuse_worker` 留空即按插件类型正常构建，**每个插件的首次原生发行均留空**。后续只有 `netease`、`lx`、`mygo`、`radio` 已有正式原生发行且进入签名目录后才可选用。MusicNest 无市场签名记录，`lyrics` 每次都须在 x86_64 和 aarch64 分别测试并编译 Worker，`lyricstyles` 和 `players` 没有 Worker，`renew` 只认原包，均不支持复用。
 
 1. 人工确认 Worker 源码、依赖和运行要求无需更新，正常升**唯一的插件版本**并指定新私仓标签和提交。CI 不推断源码是否只改了 UI，复用时不会运行旧 Worker 或构建和测试新 Worker。
 2. 从选定旧版成功发布的 `catalog` 作业 `Verify both release packages` 日志复制 `reuse_worker=` 后的值，核对两个 `worker` 的 SHA-256（不是归档的 `SHA256SUMS`）。对 `check`、`publish` 使用完全相同的输入：`X.Y.Z:x86_64=<64位小写十六进制>,aarch64=<64位小写十六进制>`，不带 `v`、空格、URL 或 `latest`。旧版本必须小于新版本。发布说明记录该来源和摘要。

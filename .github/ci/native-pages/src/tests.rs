@@ -39,12 +39,14 @@ fn canonical_monotonic_builds() -> Result<()> {
     assert_eq!(first.id, "tech.yunn.lyrics.page");
     assert_eq!(first.build, 100_002);
     assert!(app(LYRICS, "0.2.0")?.build > first.build);
-    assert!(app(LYRIC_STYLES, "0.0.99999").is_err());
-    let styles = app(LYRIC_STYLES, "0.1.0")?;
-    assert_eq!(styles.id, "tech.yunn.lyricstyles.page");
-    assert_eq!(styles.name, "lyricstyles");
-    assert_eq!(styles.build, 100_001);
-    assert!(app(LYRIC_STYLES, "0.1.1")?.build > styles.build);
+    for slug in ["lyricstyles", "players"] {
+        assert!(app(slug, "0.0.99999").is_err());
+        let page = app(slug, "0.1.0")?;
+        assert_eq!(page.id, format!("tech.yunn.{slug}.page"));
+        assert_eq!(page.name, slug);
+        assert_eq!(page.build, 100_001);
+        assert!(app(slug, "0.1.1")?.build > page.build);
+    }
     Ok(())
 }
 
@@ -57,7 +59,7 @@ fn exact_scope_and_distinct_ephemeral_keys_for_all_pages() -> Result<()> {
     let mut keys = std::collections::HashSet::new();
     for slug in DEFAULT_SERVICES
         .into_iter()
-        .chain([LYRICS, LYRIC_STYLES, EFFECTS])
+        .chain([LYRICS, LYRIC_STYLES, PLAYERS, EFFECTS])
     {
         let page = app(slug, "1.0.0")?;
         package(temp.path(), &page, MODULE, &root)?;
@@ -81,14 +83,20 @@ fn exact_scope_and_distinct_ephemeral_keys_for_all_pages() -> Result<()> {
 }
 
 #[test]
-fn lyric_styles_requires_exactly_two_matching_packages() -> Result<()> {
+fn page_only_services_require_exactly_two_matching_packages() -> Result<()> {
+    check_page_only_pair(LYRIC_STYLES, PLAYERS)?;
+    check_page_only_pair(PLAYERS, LYRIC_STYLES)
+}
+
+fn check_page_only_pair(slug: &str, other: &str) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = SecretKey::generate()?;
-    let styles = app(LYRIC_STYLES, "0.1.1")?;
-    package(temp.path(), &styles, MODULE, &root)?;
-    let pages = temp.path().join(LYRIC_STYLES);
-    let check = || verify(&pages, &styles, root.public());
+    let expected = app(slug, "0.1.1")?;
+    package(temp.path(), &expected, MODULE, &root)?;
+    let pages = temp.path().join(slug);
+    let check = || verify(&pages, &expected, root.public());
     check()?;
+    assert!(verify(&pages, &app(other, "0.1.1")?, root.public()).is_err());
     assert!(verify(&pages, &app(LYRICS, "0.1.1")?, root.public()).is_err());
     fs::write(pages.join("worker"), "unexpected")?;
     assert!(check().is_err());
@@ -103,12 +111,12 @@ fn lyric_styles_requires_exactly_two_matching_packages() -> Result<()> {
     let cert = nsh_package::certify(
         &root,
         &root.public(),
-        std::slice::from_ref(&styles.id),
+        std::slice::from_ref(&expected.id),
         now,
         now + WINDOW,
     );
     for (file, host) in HOSTS {
-        let page = Contents::new(styles.clone(), MODULE)
+        let page = Contents::new(expected.clone(), MODULE)
             .extension(extension(host))
             .capabilities(json!({}));
         fs::write(pages.join(file), nsh_package::build(&page, &root, &cert)?)?;
@@ -247,6 +255,7 @@ fn default_dev_needs_only_the_five_services() -> Result<()> {
     compiler::dev(services, &defaults, None)?;
     assert!(!defaults.join(LYRICS).exists());
     assert!(!defaults.join(LYRIC_STYLES).exists());
+    assert!(!defaults.join(PLAYERS).exists());
     assert!(!defaults.join(EFFECTS).exists());
     assert_eq!(fs::read_dir(defaults)?.count(), 6); // Five pages and the dev root.
     Ok(())
@@ -284,6 +293,7 @@ fn lyrics_requires_an_explicit_lyrics_only_service_and_matching_version() -> Res
         ("settings", json!([{}])),
         ("request", json!(["ui", "https"])),
         ("lyricStyles", json!({"version":1})),
+        ("playerThemes", json!({"version":1})),
         ("lyricSearch", json!(null)),
         ("lyricSearch", json!({"version":1,"sources":[]})),
         ("lyricSearch", json!({"version":2,"sources":[{}]})),
@@ -307,7 +317,7 @@ fn lyrics_requires_an_explicit_lyrics_only_service_and_matching_version() -> Res
         verified_module(&pages, &app(LYRICS, "0.1.1")?, root)?,
         fs::read_to_string(js)?
     );
-    for other in ["lx", LYRIC_STYLES, EFFECTS] {
+    for other in ["lx", LYRIC_STYLES, PLAYERS, EFFECTS] {
         assert!(verify(&pages, &app(other, "0.1.1")?, root).is_err());
     }
     Ok(())
@@ -316,26 +326,49 @@ fn lyrics_requires_an_explicit_lyrics_only_service_and_matching_version() -> Res
 #[cfg(feature = "compiler")]
 #[test]
 fn lyric_styles_is_an_explicit_page_only_service() -> Result<()> {
+    check_page_only_service(
+        LYRIC_STYLES,
+        "歌词效果 / Lyric styles",
+        "lyricStyles",
+        "playerThemes",
+    )
+}
+
+#[cfg(feature = "compiler")]
+#[test]
+fn players_is_an_explicit_page_only_service() -> Result<()> {
+    check_page_only_service(
+        PLAYERS,
+        "播放器主题 / Player themes",
+        "playerThemes",
+        "lyricStyles",
+    )
+}
+
+#[cfg(feature = "compiler")]
+fn check_page_only_service(slug: &str, name: &str, capability: &str, other: &str) -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let services = tmp.path();
-    let styles = services.join(LYRIC_STYLES);
-    fs::create_dir_all(styles.join("native"))?;
-    let manifest = styles.join("manifest.json");
+    let service = services.join(slug);
+    fs::create_dir_all(service.join("native"))?;
+    let manifest = service.join("manifest.json");
     let js = services.join("page.js");
     let out = services.join("pages");
     let valid = json!({
-        "id":"tech.yunn.lyricstyles", "name":"歌词效果 / Lyric styles", "version":"0.1.0",
-        "protocol":2, "request":["ui"], "settings":[], "lyricStyles":{"version":1}
+        "id":format!("tech.yunn.{slug}"), "name":name, "version":"0.1.0",
+        "protocol":2, "request":["ui"], "settings":[], (capability):{"version":1}
     });
     fs::write(&manifest, valid.to_string())?;
-    assert!(compiler::dev(services, &out, Some(LYRIC_STYLES)).is_err());
+    assert!(compiler::dev(services, &out, Some(slug)).is_err());
     assert!(!out.exists());
-    fs::write(styles.join("native/Page.tsx"), MODULE)?;
-    assert!(compiler::compile(services, LYRIC_STYLES, "0.1.1", &js).is_err());
+    fs::write(service.join("native/Page.tsx"), MODULE)?;
+    assert!(compiler::compile(services, slug, "0.1.1", &js).is_err());
     assert!(!js.exists());
     let reject = |raw: String| -> Result<()> {
         fs::write(&manifest, raw)?;
-        assert!(compiler::dev(services, &out, Some(LYRIC_STYLES)).is_err());
+        assert!(compiler::compile(services, slug, "0.1.0", &js).is_err());
+        assert!(!js.exists());
+        assert!(compiler::dev(services, &out, Some(slug)).is_err());
         assert!(!out.exists());
         Ok(())
     };
@@ -350,14 +383,16 @@ fn lyric_styles_is_an_explicit_page_only_service() -> Result<()> {
         ("native", json!([])),
         ("browse", json!({})),
         ("lyricSearch", json!({"version":1})),
-        ("lyricStyles", json!([1])),
-        ("lyricStyles", json!({"version":2})),
-        ("lyricStyles", json!({"version":1, "sources":[]})),
+        (other, json!({"version":1})),
+        (capability, json!([1])),
+        (capability, json!({"version":2})),
+        (capability, json!({"version":1, "sources":[]})),
     ] {
         let mut bad = valid.clone();
         bad[field] = value;
         reject(bad.to_string())?;
     }
+    reject(valid.to_string().replace(capability, other))?;
     reject(valid.to_string().replacen('{', "{\"protocol\":1,", 1))?;
     reject(
         valid
@@ -365,13 +400,13 @@ fn lyric_styles_is_an_explicit_page_only_service() -> Result<()> {
             .replace("{\"version\":1}", "{\"version\":2,\"version\":1}"),
     )?;
     fs::write(manifest, valid.to_string())?;
-    compiler::compile(services, LYRIC_STYLES, "0.1.0", &js)?;
-    compiler::dev(services, &out, Some(LYRIC_STYLES))?;
+    compiler::compile(services, slug, "0.1.0", &js)?;
+    compiler::dev(services, &out, Some(slug))?;
     assert_eq!(fs::read_dir(&out)?.count(), 2);
-    let pages = out.join(LYRIC_STYLES);
+    let pages = out.join(slug);
     let root = dev_root(&out.join("pages.pub"))?;
     assert_eq!(
-        verified_module(&pages, &app(LYRIC_STYLES, "0.1.0")?, root)?,
+        verified_module(&pages, &app(slug, "0.1.0")?, root)?,
         fs::read_to_string(js)?
     );
     Ok(())

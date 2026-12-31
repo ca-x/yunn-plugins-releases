@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Immutable private tag (lx, mygo, netease, radio, lyrics, lyricstyles or musicnest template, e.g. lyricstyles-v0.1.0)
+        description: Immutable private tag (lx, mygo, netease, radio, lyrics, lyricstyles, players or musicnest template, e.g. players-v0.1.0)
         required: true
         type: string
       revision:
@@ -17,7 +17,7 @@ on:
         options: [check, publish, renew]
         default: check
       reuse_worker:
-        description: 'Playback UI only: X.Y.Z:x86_64=<sha256>,aarch64=<sha256> (leave empty for lyrics, lyricstyles or musicnest)'
+        description: 'Playback UI only: X.Y.Z:x86_64=<sha256>,aarch64=<sha256> (leave empty for lyrics, lyricstyles, players or musicnest)'
         required: false
         type: string
         default: ''
@@ -117,7 +117,7 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            ${{ needs.resolve.outputs.page_only == 'true' && '/services/lyricstyles/README.md' || '/services/pack.mjs' }}
+            ${{ needs.resolve.outputs.page_only == 'true' && format('/services/{0}/README.md', needs.resolve.outputs.slug) || '/services/pack.mjs' }}
             /services/${{ needs.resolve.outputs.slug }}/manifest.json
             /services/${{ needs.resolve.outputs.slug }}/native/Page.tsx
       - id: compile
