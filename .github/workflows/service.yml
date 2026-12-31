@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Immutable private tag (lx, mygo, netease, radio, lyrics or musicnest template, e.g. radio-v0.1.0)
+        description: Immutable private tag (lx, mygo, netease, radio, lyrics or musicnest template, e.g. radio-v0.2.1)
         required: true
         type: string
       revision:
@@ -16,6 +16,11 @@ on:
         type: choice
         options: [check, publish, renew]
         default: check
+      reuse_worker:
+        description: 'UI only, optional: X.Y.Z:x86_64=<sha256>,aarch64=<sha256> (empty = build both)'
+        required: false
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency: lx-service # Keep the shared lock across all catalog writers.
@@ -23,11 +28,12 @@ env:
   TAG: ${{ inputs.tag }}
   SOURCE: ${{ inputs.revision }}
   MODE: ${{ inputs.mode }}
+  REUSE_WORKER: ${{ inputs.reuse_worker }}
 jobs:
   resolve:
     if: github.ref == 'refs/heads/main' && github.repository == 'ca-x/yunn-plugins-releases'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     outputs:
       slug: ${{ steps.service.outputs.slug }}
       version: ${{ steps.service.outputs.version }}
@@ -35,18 +41,111 @@ jobs:
       title: ${{ steps.service.outputs.title }}
       notes: ${{ steps.service.outputs.notes }}
       market: ${{ steps.service.outputs.market }}
+      native: ${{ steps.service.outputs.native }}
+      tool: ${{ steps.tool.outputs.sha }}
+      packer: ${{ steps.service.outputs.packer }}
+      contract: ${{ steps.reuse.outputs.contract }}
     steps:
-      - &public
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          fetch-depth: 0 # Includes MusicNest releases, which have no catalog entry.
           persist-credentials: false
       - name: Test service release policy without secrets
         run: |
           python3 -B -m unittest discover -s .github/ci -p test_service.py -v
           node --test .github/scripts/catalog.test.mjs
       - id: service
-        name: Validate tag, source, distribution and published Core prerequisite
+        name: Validate tag, source and distribution policy
         run: python3 -B .github/ci/service.py resolve >> "$GITHUB_OUTPUT"
+      - id: tool
+        if: steps.service.outputs.native == 'true'
+        name: Build the compiler-free signer/verifier from this public commit without secrets
+        working-directory: .github/ci/native-pages
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          cargo +1.100.0 test --locked --no-default-features
+          cargo +1.100.0 build --locked --no-default-features
+          cp target/debug/native-pages "$RUNNER_TEMP/native-pages"
+          echo "sha=$(sha256sum target/debug/native-pages | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - if: steps.service.outputs.native == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: page-tool
+          path: ${{ runner.temp }}/native-pages
+          if-no-files-found: error
+          retention-days: 3
+      - id: reuse
+        if: inputs.reuse_worker != ''
+        name: Verify both signed historical releases and pin their worker bytes (public only)
+        run: python3 -B .github/ci/service.py reuse >> "$GITHUB_OUTPUT"
+      - if: inputs.reuse_worker != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: reused-workers
+          path: ${{ runner.temp }}/reused-workers/
+          if-no-files-found: error
+          retention-days: 3
+  page:
+    needs: resolve
+    if: needs.resolve.outputs.native == 'true' && inputs.mode != 'renew'
+    runs-on: ubuntu-24.04
+    environment: source-read
+    timeout-minutes: 25
+    env: &page-env
+      SLUG: ${{ needs.resolve.outputs.slug }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+    outputs:
+      module: ${{ steps.compile.outputs.sha }}
+    steps:
+      - &public
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build the trusted compiler before checking out data
+        working-directory: .github/ci/native-pages
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          cargo +1.100.0 test --locked
+          cargo +1.100.0 build --locked
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ca-x/yunn-plugins
+          ref: refs/tags/${{ inputs.tag }}
+          path: private
+          ssh-key: ${{ secrets.SRC_DEPLOY_KEY }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /services/pack.mjs
+            /services/${{ needs.resolve.outputs.slug }}/manifest.json
+            /services/${{ needs.resolve.outputs.slug }}/native/Page.tsx
+      - id: compile
+        name: Compile exactly one module as data, and preflight with a disposable root
+        run: |
+          test "$(git -C private rev-parse HEAD)" = "$SOURCE"
+          tool=.github/ci/native-pages/target/debug/native-pages
+          "$tool" compile private/services "$SLUG" "$VERSION" "$RUNNER_TEMP/page.js"
+          echo "sha=$(sha256sum "$RUNNER_TEMP/page.js" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          "$tool" dev private/services "$RUNNER_TEMP/pages" "$SLUG"
+          "$tool" verify "$SLUG" "$VERSION" "$RUNNER_TEMP/pages/$SLUG" "$RUNNER_TEMP/pages/pages.pub"
+      - name: Test the reviewed operator packer with a disposable key only
+        env:
+          PACK_SHA256: ${{ needs.resolve.outputs.packer }}
+        run: node .github/scripts/check-operator.mjs private/services "$SLUG" "$RUNNER_TEMP/pages/$SLUG"
+      - if: inputs.mode == 'publish'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: page-module
+          path: ${{ runner.temp }}/page.js
+          if-no-files-found: error
+          retention-days: 3
+      - if: inputs.mode == 'check'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dev-pages
+          path: ${{ runner.temp }}/pages/
+          if-no-files-found: error
+          retention-days: 3
   build:
     needs: resolve
     if: inputs.mode != 'renew'
@@ -67,6 +166,11 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/service-release"
           echo "RELEASE_DIR=$RUNNER_TEMP/service-release" >> "$GITHUB_ENV"
+      - if: inputs.reuse_worker != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: reused-workers
+          path: ${{ runner.temp }}/reused-workers
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: ca-x/yunn-plugins
@@ -76,25 +180,49 @@ jobs:
           persist-credentials: false
           # Cargo needs every workspace member and the shared src/sandbox.rs.
           sparse-checkout: services
-      - name: Verify source and build the selected service against Debian bookworm
+      - name: Verify source and package a new Debian bookworm build or the explicitly pinned worker
         working-directory: private/services
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
           jq -e --arg id "tech.yunn.$SLUG" --arg v "$VERSION" '.id==$id and .version==$v' "$SLUG/manifest.json"
-          test -s "$SLUG/$NOTICE"
+          for file in "$SLUG/$NOTICE" "$SLUG/manifest.json" README.md pack.mjs; do
+            test -f "$file" && test -s "$file" && test ! -L "$file" || exit 1
+          done
           test "$(stat -c %s "$SLUG/manifest.json")" -le 32768
-          docker run --rm -v "$PWD:/work" -w /work -e PACKAGE="$SLUG@$VERSION" rust:1.100-bookworm \
-            sh -ec 'cargo test --release --locked -p "$PACKAGE" && cargo build --locked --release -p "$PACKAGE"' > /dev/null 2>&1
+          if [[ -n "$REUSE_WORKER" ]]; then
+            # Retain the package identity check normally made by cargo -p name@version.
+            test ! -L "$SLUG/Cargo.toml"
+            python3 -I -B - "$SLUG" "$VERSION" <<'PY'
+          import sys, tomllib
+          _, slug, version = sys.argv
+          with open(f'{slug}/Cargo.toml', 'rb') as file:
+              package = tomllib.load(file)['package']
+          if (package['name'], package['version']) != (slug, version):
+              sys.exit('source package and new tag differ')
+          PY
+            worker="$RUNNER_TEMP/reused-workers/$(uname -m)"
+          else
+            # Plugin builds cannot rewrite the manifest, operator tool or notices.
+            target="$RUNNER_TEMP/worker-target"
+            mkdir "$target"
+            docker run --rm -v "$PWD:/work:ro" -w /work -v "$target:/target" -e CARGO_TARGET_DIR=/target \
+              -e PACKAGE="$SLUG@$VERSION" rust:1.100-bookworm \
+              sh -ec 'cargo test --release --locked -p "$PACKAGE" && cargo build --locked --release -p "$PACKAGE"' > /dev/null 2>&1
+            worker="$target/release/$SLUG"
+            test ! -L "$target/release"
+          fi
           mkdir staging "staging/$SLUG"
-          test -s "target/release/$SLUG"
-          test "$(stat -c %s "target/release/$SLUG")" -le 67108864
-          install -m755 "target/release/$SLUG" staging/worker
+          test ! -L "$worker"
+          test -f "$worker"
+          test -s "$worker"
+          test "$(stat -c %s "$worker")" -le 67108864
+          install -m755 "$worker" staging/worker
           cp README.md pack.mjs staging/
           cp "$SLUG/manifest.json" "$SLUG/$NOTICE" "staging/$SLUG/"
           printf '%s\n' "$SOURCE" > staging/REVISION
           tar -czf "$RELEASE_DIR/$TAG-linux-$(uname -m).tar.gz" -C staging .
       - name: Check --radio packaging from source without a signing key
-        if: needs.resolve.outputs.slug == 'radio'
+        if: needs.resolve.outputs.slug == 'radio' && needs.resolve.outputs.native == 'false'
         working-directory: private/services
         run: |
           docker run --rm -i --network=none --read-only -v "$PWD/staging:/work:ro" -w /work \
@@ -110,31 +238,111 @@ jobs:
           assert.throws(() => packageFiles('--radio', '--no-lyrics'));
           JS
       - name: Verify native worker, manifest, license and source revision
-        run: python3 -B .github/ci/service.py verify "$(uname -m)"
-      - uses: actions/upload-artifact@v4
+        env: &contract
+          REUSE_CONTRACT: ${{ needs.resolve.outputs.contract }}
+        run: python3 -B .github/ci/service.py worker "$(uname -m)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ inputs.tag }}-${{ matrix.runner }}
+          name: worker-${{ inputs.tag }}-${{ matrix.runner }}
+          path: ${{ env.RELEASE_DIR }}/${{ inputs.tag }}-linux-*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+  sign-pages:
+    needs: [resolve, page, build]
+    if: inputs.mode == 'publish' && needs.resolve.outputs.native == 'true'
+    environment: service-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env: *page-env
+    steps:
+      - &get-tool
+        if: needs.resolve.outputs.native == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: page-tool
+          path: ${{ runner.temp }}/page-tool
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: page-module
+          path: ${{ runner.temp }}/module
+      - &check-tool
+        if: needs.resolve.outputs.native == 'true'
+        name: Pin the executable to the trusted public build
+        env:
+          EXPECTED: ${{ needs.resolve.outputs.tool }}
+        run: |
+          cd "$RUNNER_TEMP/page-tool"
+          printf '%s  native-pages\n' "$EXPECTED" | sha256sum --check --strict
+          chmod 500 native-pages
+      - name: Check the module digest before exposing the signing key
+        env:
+          EXPECTED: ${{ needs.page.outputs.module }}
+        run: |
+          cd "$RUNNER_TEMP/module"
+          printf '%s  page.js\n' "$EXPECTED" | sha256sum --check --strict
+      - name: Certify an in-memory per-page key and sign both hosts (no checkout or JS engine)
+        env:
+          NATIVE_PAGES_SIGNING_KEY: ${{ secrets.NATIVE_PAGES_SIGNING_KEY }}
+        run: |
+          ulimit -c 0
+          exec "$RUNNER_TEMP/page-tool/native-pages" sign "$SLUG" "$VERSION" "$RUNNER_TEMP/module/page.js" "$RUNNER_TEMP/pages"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-pages
+          path: ${{ runner.temp }}/pages/
+          if-no-files-found: error
+          retention-days: 3
+  assemble:
+    needs: [resolve, build, page, sign-pages]
+    if: >-
+      !cancelled() && needs.resolve.result == 'success' && needs.build.result == 'success' &&
+      (needs.resolve.outputs.native == 'false' || (needs.page.result == 'success' &&
+      (inputs.mode == 'check' || needs.sign-pages.result == 'success')))
+    runs-on: ubuntu-24.04
+    steps:
+      - *public
+      - *prepare
+      - *get-tool
+      - *check-tool
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: worker-${{ inputs.tag }}-ubuntu-*
+          merge-multiple: true
+          path: ${{ env.RELEASE_DIR }}
+      - if: needs.resolve.outputs.native == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ inputs.mode == 'check' && 'dev-pages' || 'signed-pages' }}
+          path: ${{ runner.temp }}/pages
+      - name: Assemble and verify identical page pairs on both Linux architectures
+        env: *contract
+        run: python3 -B .github/ci/service.py assemble
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ inputs.mode }}-${{ inputs.tag }}
           path: ${{ env.RELEASE_DIR }}/${{ inputs.tag }}-linux-*.tar.gz
           if-no-files-found: error
           retention-days: 3
   publish:
-    if: inputs.mode == 'publish'
-    needs: [resolve, build]
+    if: ${{ !cancelled() && inputs.mode == 'publish' && needs.resolve.result == 'success' && needs.assemble.result == 'success' }}
+    needs: [resolve, assemble]
     outputs:
       sums: ${{ steps.release.outputs.sums }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - *public
       - *prepare
-      - uses: actions/download-artifact@v4
+      - *get-tool
+      - *check-tool
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: ${{ inputs.tag }}-*
-          merge-multiple: true
+          name: publish-${{ inputs.tag }}
           path: ${{ env.RELEASE_DIR }}
       - &verify
         name: Verify both release packages without executing their code
+        env: *contract
         run: python3 -B .github/ci/service.py verify
       - id: release
         env:
@@ -149,13 +357,32 @@ jobs:
           gh release create "$TAG" --target "$GITHUB_SHA" --latest=false \
             --title "$TITLE ${TAG#*-v} · Core V2" --notes "$NOTES" \
             SHA256SUMS "$TAG"-linux-{aarch64,x86_64}.tar.gz
-  catalog:
+  # Make the independently signed files available for installation tests
+  # before exposing an update in the market. No signing or write permissions.
+  core-ready:
     needs: [resolve, publish]
+    if: >-
+      !cancelled() && inputs.mode == 'publish' && needs.publish.result == 'success' &&
+      needs.resolve.outputs.native == 'true' && needs.resolve.outputs.market == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - *public
+      - name: Wait for public amd64 and arm64 images before catalog signing
+        run: |
+          for n in {1..45}; do
+            if python3 -B .github/ci/service.py core-ready; then exit 0; fi
+            sleep 60
+          done
+          exit 1
+  catalog:
+    needs: [resolve, publish, core-ready]
     if: >-
       always() && !cancelled() && github.ref == 'refs/heads/main' &&
       github.repository == 'ca-x/yunn-plugins-releases' &&
       needs.resolve.result == 'success' && needs.resolve.outputs.market == 'true' &&
-      (inputs.mode == 'renew' || (inputs.mode == 'publish' && needs.publish.result == 'success'))
+      (inputs.mode == 'renew' || (inputs.mode == 'publish' && needs.publish.result == 'success' &&
+      (needs.resolve.outputs.native == 'false' || needs.core-ready.result == 'success')))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: service-signing
@@ -167,6 +394,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: main
+      - *get-tool
+      - *check-tool
       - name: Verify release assets and immutable source revision
         env:
           GH_TOKEN: ${{ github.token }}

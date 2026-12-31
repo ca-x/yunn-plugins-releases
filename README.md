@@ -55,14 +55,16 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 
 服务插件按 `插件名-vX.Y.Z` 独立发版，v1 定时任务会跳过这些标签，服务发布不改变 Latest。支持 Linux x86_64 / aarch64。在线音源需要旗舰版槽位 5001；**附加歌词源不需要该槽位**。
 
+**新一批在线音源请先升级到 Core ≥ 0.3.69。** 自下表所列版本起，两个 Linux 架构的发行包都必须附带同一对桌面和 Android 签名原生扩展页。见[本机构建、验签、部署者打包和 CI 签发说明](docs/native-pages.md)。附加歌词源与历史服务包不补页。
+
 | 源码标签 | 插件 ID | 最低 Core | 分发方式 |
 | --- | --- | --- | --- |
-| `lx-v*` | `tech.yunn.lx` | 0.3.44 | 官方市场 · 洛雪 · LX |
-| `mygo-v*` | `tech.yunn.mygo` | 0.3.49 | 官方市场 · MyGo Music；离线打包加 `--mygo` |
-| `netease-v*` | `tech.yunn.netease` | 0.2.1 登录播放需 0.3.65；0.2.0 需 0.3.64 | 官方市场 · 网易云音乐 / NetEase Cloud Music |
-| `radio-v*` | `tech.yunn.radio` | 0.2.0 需 0.3.64 | 官方市场 · 世界电台 / Radio Browser；离线打包加 `--radio` |
+| `lx-v*` | `tech.yunn.lx` | 1.2.3 起需 0.3.69 | 官方市场 · 洛雪 · LX |
+| `mygo-v*` | `tech.yunn.mygo` | 0.1.2 起需 0.3.69 | 官方市场 · MyGo Music；离线打包加 `--mygo` |
+| `netease-v*` | `tech.yunn.netease` | 0.2.3 起需 0.3.69 | 官方市场 · 网易云音乐 / NetEase Cloud Music |
+| `radio-v*` | `tech.yunn.radio` | 0.2.1 起需 0.3.69 | 官方市场 · 世界电台 / Radio Browser；离线打包加 `--radio` |
 | `lyrics-v*` | `tech.yunn.lyrics` | 0.3.54 | 官方市场 · 附加歌词源 / Additional lyric sources；离线打包加 `--lyrics` |
-| `musicnest-v*` | `tech.yunn.musicnest` | 0.3.52 | **仅通用发行模板，部署者签署，不进官方市场** |
+| `musicnest-v*` | `tech.yunn.musicnest` | 0.1.1 起需 0.3.69 | **仅通用发行模板，部署者签署，不进官方市场** |
 
 **附加歌词源 0.1.0** 可从网易云音乐、QQ 音乐、酷我音乐和酷狗音乐搜索曲库歌曲的歌词候选，不提供音频播放，也不需要安装网易云音乐播放插件。安装不等于授权。管理员需在 Core 的资料维护设置中允许联网和歌词查询，启用「附加歌词源」，再逐个选择来源。Core 将歌名、艺人和时长交给插件，搜索词可能发送到所选平台。来源的域名集合变化后须重新确认。
 
@@ -74,18 +76,18 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 
 `radio-v0.2.0` 从私仓 `services/radio/manifest.json` 和 `services/radio/README.md` 取清单与说明，构建 `radio@0.2.0`，将 `target/release/radio` 作为 `worker` 放入两个架构的发行包。官方市场安装无需自行打包。仅部署者离线签署时，核对 `SHA256SUMS`、`REVISION` 和 `radio/README.md` 后，在解压目录用 Node ≥ 22 执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --radio`。私钥须为仓库外权限 0600 的部署者 Ed25519 密钥，不能用于官方目录。`--radio` 不接收域名或 `--no-lyrics`。
 
-**MusicNest** 的 `browse.hosts` 和 `host` 选项均留空，模板不能直接安装。下载匹配架构的 Release，核对 `SHA256SUMS`、`REVISION` 和包内说明后，由部署者在解压目录执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --musicnest library.example.org`。示例域名须替换为唯一获授权的 HTTPS 反代域名，反代只允许获授权 Core 访问。使用仓库外、权限 0600 的部署者 Ed25519 私钥；变更域名须重新签署。服务许可见 `musicnest/THIRD-PARTY.txt`。工作流不接收域名或部署者密钥。
+**MusicNest** 的 `browse.hosts` 和 `host` 选项均留空，模板不能直接安装。下载匹配架构的 Release，核对 `SHA256SUMS`、`REVISION` 和包内说明后，由部署者在解压目录执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --musicnest library.example.org --native ./musicnest`（0.1.1 起，先独立验签；0.1.0 不加 `--native`）。示例域名须替换为唯一获授权的 HTTPS 反代域名，反代只允许获授权 Core 访问。使用仓库外、权限 0600 的部署者 Ed25519 私钥；变更域名须重新签署。服务许可见 `musicnest/THIRD-PARTY.txt`。工作流不接收域名或部署者密钥。
 
-在本仓库 `main` 手动运行 [service.yml](https://github.com/ca-x/yunn-plugins-releases/actions/workflows/service.yml)，填写私有源码 `tag`（如 `radio-v0.2.0`、`lyrics-v0.1.0` 或 `netease-v0.1.1`）及其对应的完整 40 位提交 `revision`：
+在本仓库 `main` 手动运行 [service.yml](https://github.com/ca-x/yunn-plugins-releases/actions/workflows/service.yml)，填写私有源码 `tag`（如 `radio-v0.2.1`、`lyrics-v0.1.0` 或 `netease-v0.2.3`）及其对应的完整 40 位提交 `revision`：
 
-1. 先跑 `check`。用 `rust:1.100-bookworm` 和锁定依赖测试、构建双架构 worker，检查清单、许可、打包工具和源码提交，不创建 Release 或签发目录。网易云音乐和 MusicNest 的 `browse.lyrics: true` 只表示可为该音源的曲目返回歌词，与独立的 `lyricSearch` 不同。不得使用离线兼容选项 `--no-lyrics` 构建市场包。
-2. 核对结果后使用相同输入跑 `publish`。先匿名检查对应最低版本的 Core 镜像已公开 Linux amd64、arm64 双架构，再重新构建、校验并创建独立 Release。MusicNest 到此结束；其余服务须通过下述独立签发才在市场生效。
+1. 先跑 `check`。用 `rust:1.100-bookworm` 和锁定依赖测试、构建双架构 worker，检查清单、许可、打包工具和源码提交，原生页只用临时开发根签名，不创建 Release 或签发目录。网易云音乐和 MusicNest 的 `browse.lyrics: true` 只表示可为该音源的曲目返回歌词，与独立的 `lyricSearch` 不同。不得使用离线兼容选项 `--no-lyrics` 构建市场包。
+2. 核对结果后使用相同输入跑 `publish`。带原生页的市场插件先重新构建、独立签发原生页、校验并创建 Release，允许先下载做安装测试，随后在上架前匿名检查最低版本 Core 的 Linux amd64、arm64 两个镜像。其他插件在构建前核对相应前置条件。MusicNest 到此结束；其余服务须通过下述独立签发才在市场生效。
 3. `renew` 仅供市场插件续期；MusicNest 会在进入签名环境前被拒绝。
 
 广播发版示例（在私有源码仓库中运行，确保远端不可移动标签已就绪）：
 
 ```sh
-tag=radio-v0.2.0
+tag=radio-v0.2.1
 revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
 gh workflow run service.yml -R ca-x/yunn-plugins-releases --ref main -f tag="$tag" -f revision="$revision" -f mode=check
 ```

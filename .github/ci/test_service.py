@@ -1,6 +1,7 @@
 import io
 import json
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -246,3 +247,257 @@ class ServiceTest(unittest.TestCase):
                        {'worker': b'\x7fELF\x02\x01' + bytes(12) + b'\xb7\x00'}]:
             with self.assertRaises(ValueError):
                 self.verify('netease', manifest, **change)
+
+
+class NativePagesTest(unittest.TestCase):
+    @patch('service.check_core')
+    def test_only_native_market_releases_defer_image_gate_until_after_packaging(self, gate):
+        with patch('service.os.environ', dict(self.env, MODE='publish')), \
+                patch('service.subprocess.check_output', return_value=''), \
+                patch('sys.stdout', new_callable=io.StringIO):
+            with patch('service.sys.argv', ['service.py', 'resolve']):
+                service.main()
+                gate.assert_not_called()
+            with patch('service.sys.argv', ['service.py', 'core-ready']):
+                service.main()
+                gate.assert_called_once()
+                self.assertEqual(gate.call_args.args[0]['core'], '0.3.69')
+        with patch('service.os.environ', self.env), patch('service.sys.argv', ['service.py', 'core-ready']):
+            with self.assertRaisesRegex(ValueError, 'not a native catalog'):
+                service.main()
+
+
+    def test_versions_only_increase_and_legacy_renewals_do_not_gain_pages(self):
+        for slug, first, old in [('lx', '1.2.3', '1.2.2'), ('mygo', '0.1.2', '0.1.1'),
+                                 ('netease', '0.2.3', '0.2.2'), ('musicnest', '0.1.1', '0.1.0'),
+                                 ('radio', '0.2.1', '0.2.0')]:
+            tag = f'{slug}-v{first}'
+            for mode in ('check', 'publish', 'renew'):
+                if slug == 'musicnest' and mode == 'renew':
+                    continue
+                _, _, profile = service.resolve(tag, SOURCE, mode)
+                self.assertTrue(profile['native'])
+                self.assertEqual(profile['core'], '0.3.69')
+                self.assertNotIn('native', service.resolve(f'{slug}-v{old}', SOURCE, mode)[2])
+            service.check_new_release(slug, first, [f'{slug}-v{old}', 'other-v99.0.0'])
+            for rejected in [tag, f'{slug}-v3.0.0']:
+                with self.assertRaisesRegex(ValueError, 'increase'):
+                    service.check_new_release(slug, first, [rejected])
+            with self.assertRaisesRegex(ValueError, 'legacy'):
+                service.check_new_release(slug, old, [])
+        with self.assertRaisesRegex(ValueError, 'build range'):
+            service.resolve('radio-v1.2.100000', SOURCE, 'check')
+        self.assertFalse(service.has_pages('lyrics', '1.2.3'))
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.tag = 'radio-v0.2.1'
+        self.env = dict(TAG=self.tag, SOURCE=SOURCE, MODE='check', RUNNER_TEMP=tmp.name, RELEASE_DIR=tmp.name)
+        self.pages = self.base/'pages'
+        (self.pages/'radio').mkdir(parents=True)
+        self.metadata = json.dumps(dict(RADIO, version='0.2.1')).encode()
+        self.entries = {name: name.encode() for name in service.PAGES}
+        for name, data in self.entries.items():
+            (self.pages/'radio'/name).write_bytes(data)
+        self.packer = b'throw Error("do not run")'
+        pin = patch.object(service, 'PACK_SHA256', market.digest(self.packer))
+        pin.start()
+        self.addCleanup(pin.stop)
+
+    def worker(self, arch='x86_64', **changes):
+        file = self.base/f'{self.tag}-linux-{arch}.tar.gz'
+        files = {'REVISION': (SOURCE+'\n').encode(), 'README.md': b'notes', 'pack.mjs': self.packer,
+                 'worker': b'\x7fELF\x02\x01' + bytes(12) + service.MACHINES[arch].to_bytes(2, 'little'),
+                 'radio/README.md': b'notice', 'radio/manifest.json': self.metadata}
+        files.update(changes)
+        with tarfile.open(file, 'w:gz') as archive:
+            for name, data in files.items():
+                item = tarfile.TarInfo('./' + name)
+                if data is None:
+                    item.type = tarfile.SYMTYPE
+                    item.linkname = 'worker'
+                    archive.addfile(item)
+                else:
+                    item.size = len(data)
+                    archive.addfile(item, io.BytesIO(data))
+        return file
+
+    def command(self, command, mode, *args):
+        with patch('service.sys.argv', ['service.py', command, *args]), \
+                patch('service.os.environ', dict(self.env, MODE=mode)), \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            service.main()
+            return output.getvalue()
+
+    def test_reuse_only_explicit_older_market_native_versions(self):
+        pins = ':x86_64=' + 'a'*64 + ',aarch64=' + 'b'*64
+        for slug, floor in service.NATIVE_FROM.items():
+            first = '.'.join(map(str, floor))
+            self.assertEqual(service.reuse_request('', slug, first, 'publish'), (None, {}))
+            with self.assertRaises(ValueError):
+                service.reuse_request(first + pins, slug, first, 'check')
+            if slug != 'musicnest':
+                self.assertEqual(service.reuse_request(first + pins, slug, '2.0.0', 'publish'),
+                                 (first, {'x86_64': 'a'*64, 'aarch64': 'b'*64}))
+        for invalid in [' ', 'latest'+pins, 'https://example.org/'+pins, '0.2.0'+pins, '0.2.3'+pins,
+                        '0.2.1', '0.2.1'+pins[:-1], '0.2.1'+pins.upper(), '0.2.1'+pins+'\n',
+                        '0.2.1'+pins.replace('b'*64, 'a'*64)]:
+            with self.assertRaises(ValueError):
+                service.reuse_request(invalid, 'radio', '0.2.2', 'check')
+        for slug, mode in [('musicnest', 'publish'), ('lyrics', 'check'), ('radio', 'renew')]:
+            with self.assertRaises(ValueError):
+                service.reuse_request('0.2.1'+pins, slug, '0.2.2', mode)
+
+    def test_reuse_requires_authentic_unexpired_unique_catalog_entry(self):
+        sums = {arch: market.digest(arch.encode()) for arch in service.MACHINES}
+        item = dict(slug='radio', version='0.2.1', id=RADIO['id'], name=RADIO['name'], digests=sums)
+        path = self.base/'services-v2.json'
+
+        def sign(items, expiry=4102444800):
+            payload = json.dumps(dict(format='yunn.services.v1', revision=1, expires=expiry, items=items))
+            # Disposable in-memory key only; verify with the real public catalog verifier.
+            public, signature = subprocess.check_output(['node', '-e', '''
+                const c = require('node:crypto'), {privateKey, publicKey} = c.generateKeyPairSync('ed25519');
+                console.log(Buffer.from(publicKey.export({format:'jwk'}).x, 'base64url').toString('hex'),
+                            c.sign(null, require('node:fs').readFileSync(0), privateKey).toString('hex'));
+            '''], input=payload.encode()).decode().split()
+            (self.base/'services.pub').write_text(public)
+            path.write_text(json.dumps(dict(payload=payload, signature=signature)))
+
+        sign([item])
+        self.assertEqual(service.signed_digests(self.base, 'radio', '0.2.1'), sums)
+        path.write_text(path.read_text().replace('0.2.1', '0.2.2'))
+        with self.assertRaisesRegex(ValueError, 'signature'):
+            service.signed_digests(self.base, 'radio', '0.2.2')
+        for items in [[], [item, item], [dict(item, id='tech.yunn.lx')], [dict(item, version='0.2.0')],
+                      [dict(item, digests={'x86_64': sums['x86_64']})]]:
+            sign(items)
+            with self.assertRaises(ValueError):
+                service.signed_digests(self.base, 'radio', '0.2.1')
+        sign([item], 1)
+        with self.assertRaisesRegex(ValueError, 'expired'):
+            service.signed_digests(self.base, 'radio', '0.2.1')
+
+    @patch('service.signed_digests')
+    @patch('service.subprocess.run')
+    def test_reuse_offline_two_archives_no_fallback(self, run, catalog):
+        archives, workers, pins = {}, {}, {}
+        for arch in service.MACHINES:
+            file = self.worker(arch)
+            service.attach(file, 'radio', self.pages)
+            archives[arch] = file.read_bytes()
+            with tarfile.open(file) as package:
+                workers[arch] = package.extractfile('./worker').read()
+            pins[arch] = market.digest(workers[arch])
+
+        def offline(argv, *, env, check):
+            self.assertTrue(check)
+            self.assertEqual(env, {})
+            if argv[0] == 'curl':
+                dest, url = argv[-2:]
+                self.assertEqual(url, 'https://github.com/ca-x/yunn-plugins-releases/releases/download/'
+                                      'radio-v0.2.1/' + dest.name)
+                dest.write_bytes(archives[dest.name.split('-linux-')[1].split('.')[0]])
+            else:
+                self.assertEqual(argv[:-1], [self.base/'native-pages', 'verify', 'radio', '0.2.1'])
+        run.side_effect = offline
+        catalog.return_value = {a: market.digest(data) for a, data in archives.items()}
+        self.env.update(TAG='radio-v0.2.2', REUSE_WORKER='0.2.1:x86_64='+pins['x86_64']+',aarch64='+pins['aarch64'])
+        out = self.base/'reused-workers'
+        with self.assertRaisesRegex(ValueError, 'worker SHA'):
+            service.reuse_workers('radio', '0.2.1', dict(pins, aarch64=pins['x86_64']), self.base)
+        old = archives['aarch64']
+        archives['aarch64'] = b'not a gzip file'
+        with self.assertRaisesRegex(ValueError, 'signed catalog'):
+            self.command('reuse', 'check')
+        other = self.worker('aarch64', REVISION=b'b'*40+b'\n')
+        service.attach(other, 'radio', self.pages)
+        for wrong, message in [(archives['x86_64'], 'architecture'), (other.read_bytes(), 'inconsistent'),
+                               (self.worker('aarch64').read_bytes(), 'missing files')]:
+            archives['aarch64'] = wrong
+            catalog.return_value['aarch64'] = market.digest(wrong)
+            with self.assertRaisesRegex(ValueError, message):
+                self.command('reuse', 'check')
+        archives['aarch64'] = old
+        catalog.return_value['aarch64'] = market.digest(old)
+        self.assertFalse(out.exists())
+        output = self.command('reuse', 'check')
+        self.assertEqual({f.name: f.read_bytes() for f in out.iterdir()}, workers)
+        self.assertEqual(output, 'contract=' + service.contract(self.metadata) + '\n')
+        self.env['REUSE_CONTRACT'] = service.contract(self.metadata)
+        self.tag = self.env['TAG']
+        self.metadata = json.dumps(dict(RADIO, version='0.2.2'), sort_keys=True).encode()
+        run.side_effect = None
+        for arch in workers:
+            self.worker(arch, worker=(out/arch).read_bytes())
+            self.command('worker', 'publish', arch)
+        self.command('assemble', 'check')
+        self.assertIn('reuse_worker=' + self.env['REUSE_WORKER'].replace('0.2.1', '0.2.2'),
+                      self.command('verify', 'publish'))
+        service.attach(self.worker(worker=workers['x86_64'] + b'!'), 'radio', self.pages)
+        with self.assertRaisesRegex(ValueError, 'worker SHA'):
+            self.command('verify', 'publish')
+        self.worker(**{'radio/manifest.json': self.metadata.replace(b'Playback permissions', b'New text')})
+        with self.assertRaisesRegex(ValueError, 'contract changed'):
+            self.command('worker', 'check', 'x86_64')
+        self.worker()
+        del self.env['REUSE_CONTRACT']
+        with self.assertRaisesRegex(ValueError, 'contract changed'):
+            self.command('worker', 'publish', 'x86_64')
+
+    def test_reuse_contract_only_excludes_top_level_version(self):
+        metadata = b'{"version":"1.0.0","browse":{"version":1,"hosts":["a","b"],"lyrics":true}}'
+        expected = service.contract(metadata)
+        self.assertEqual(service.contract(metadata.replace(b'1.0.0', b'1.0.1')), expected)
+        for before, after in [(b':1,', b':2,'), (b'"a","b"', b'"b","a"'), (b'true', b'1')]:
+            self.assertNotEqual(service.contract(metadata.replace(before, after)), expected)
+        for invalid in [b'{"version":"1","x":1,"x":2}', b'{"version":"2","x":1.0}']:
+            with self.assertRaises(ValueError):
+                service.contract(invalid)
+
+    @patch('service.subprocess.run')
+    def test_join_same_pair_and_limit_disposable_root_to_check(self, verifier):
+        def validate(argv, *, env, check):
+            self.assertTrue(check)
+            self.assertEqual(env, {})
+            self.assertEqual(argv[:4], [self.base/'page-tool/native-pages', 'verify', 'radio', '0.2.1'])
+            self.assertEqual({f.name: f.read_bytes() for f in Path(argv[4]).iterdir()}, self.entries)
+        verifier.side_effect = validate
+        for arch in service.MACHINES:
+            file = self.worker(arch)
+            service.verify(file, arch, SOURCE, 'radio', '0.2.1', worker_only=True)
+        self.command('assemble', 'check')
+        self.assertEqual(verifier.call_count, 2)
+        self.assertEqual(verifier.call_args.args[0][5:], [self.pages/'pages.pub'])
+        for mode in ['publish', 'renew']:
+            self.command('verify', mode)
+            self.assertEqual(len(verifier.call_args.args[0]), 5)
+        with self.assertRaisesRegex(ValueError, 'original release'):
+            self.command('assemble', 'renew')
+        # Different but separately verifiable host pairs must never ship.
+        (self.pages/'radio'/service.PAGES[0]).write_bytes(b'another signed build')
+        service.attach(self.worker('aarch64'), 'radio', self.pages)
+        verifier.side_effect = None
+        with self.assertRaisesRegex(ValueError, 'differ between architectures'):
+            self.command('verify', 'publish')
+
+    @patch('service.subprocess.run')
+    def test_boundaries_before_page_verification(self, verifier):
+        pair = {f'radio/{name}': data for name, data in self.entries.items()}
+        for change in [{}, {'radio/android.nshpkg': b'only'}, {**pair, 'desktop.nshpkg': b'misplaced'},
+                       {**pair, 'pack.mjs': b'not reviewed'}, {**pair, 'radio/android.nshpkg': None},
+                       {**pair, 'radio/android.nshpkg': bytes(65537)}, {**pair, 'radio/README.md': bytes(1048577)},
+                       {**pair, 'radio/manifest.json': json.dumps(dict(RADIO, native=[], version='0.2.1')).encode()}]:
+            with self.assertRaises(ValueError):
+                service.verify(self.worker(**change), 'x86_64', SOURCE, 'radio', '0.2.1', tool='never')
+        with self.assertRaises(ValueError):
+            service.verify(self.worker(**pair), 'x86_64', SOURCE, 'radio', '0.2.1', worker_only=True)
+        file = self.worker(**pair)
+        with self.assertRaisesRegex(ValueError, 'missing trusted'):
+            service.verify(file, 'x86_64', SOURCE, 'radio', '0.2.1')
+        file.write_bytes(file.read_bytes() * 2)
+        with self.assertRaisesRegex(ValueError, 'gzip framing'):
+            service.verify(file, 'x86_64', SOURCE, 'radio', '0.2.1', tool='never')
+        verifier.assert_not_called()

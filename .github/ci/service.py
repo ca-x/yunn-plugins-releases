@@ -1,4 +1,5 @@
 """Public release policy. Inspect archives as data; never import their pack.mjs."""
+from dataclasses import dataclass, field
 import gzip
 import io
 import json
@@ -9,11 +10,22 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import zlib
 
-from market import require, version
+from market import VERSION, digest, require, verify as verify_signature, version
 
 PROFILES = json.loads(Path(__file__).with_name('service-profiles.json').read_bytes())
 MACHINES = {'x86_64': 62, 'aarch64': 183}  # Linux ELF e_machine
+NATIVE_FROM = {'netease': (0, 2, 3), 'lx': (1, 2, 3), 'mygo': (0, 1, 2),
+               'musicnest': (0, 1, 1), 'radio': (0, 2, 1)}
+PAGES = ('desktop.nshpkg', 'android.nshpkg')
+# Operators run this file with their own key. Review changes here before shipping.
+PACK_SHA256 = 'b1af28b1bbb580b86a72de2cae9620867400129f4fee363335e97270b23363ce'
+
+
+def has_pages(slug, number):
+    return slug in NATIVE_FROM and version('v' + number) >= NATIVE_FROM[slug]
 
 
 def resolve(tag, source, mode):
@@ -31,6 +43,10 @@ def resolve(tag, source, mode):
         profile = dict(profile, core='0.3.68', notes='请先升级 Core。修正登录点播和云盘预检误判，支持更多精确媒体域名、无后缀上传及最大 128 MiB 的个人云盘原曲。仍以平台当次授权为准。')
     if slug == 'radio' and version(number) >= (0, 2, 0):
         profile = dict(profile, core='0.3.64', notes='支持多条件筛选、排序和收藏。搜索条件发送至 Radio Browser。播放需授权，HTTP 需额外启用，HLS 由 Core 中转。')
+    if has_pages(slug, number[1:]):
+        require(max(version(number)) < 100_000, 'version exceeds native build range')
+        profile = dict(profile, core='0.3.69', native=True,
+                       notes='含桌面和 Android 原生扩展页。' + profile['notes'])
     require(mode in ('check', 'publish', 'renew'), 'invalid service mode')
     require(mode != 'renew' or profile['market'], 'templates have no catalog entry to renew')
     return slug, number[1:], profile
@@ -38,7 +54,7 @@ def resolve(tag, source, mode):
 
 def check_core(profile):
     # Match the Core publisher's anonymous multi-platform visibility check.
-    if not (profile.get('lyrics') or 'lyricSearch' in profile or 'radioDirectoryHosts' in profile):
+    if not (profile.get('native') or profile.get('lyrics') or 'lyricSearch' in profile or 'radioDirectoryHosts' in profile):
         return
     image = 'ghcr.io/ca-x/yunn-core:' + profile['core']
     with tempfile.TemporaryDirectory() as config:
@@ -109,7 +125,14 @@ def check_manifest(manifest, slug, number):
     require(isinstance(manifest, dict) and manifest.get('id') == 'tech.yunn.' + slug
             and manifest.get('name') == profile['name'] and manifest.get('version') == number
             and type(manifest.get('protocol')) is int
-            and manifest['protocol'] == 2, 'wrong service manifest')
+            and manifest['protocol'] == 2 and 'native' not in manifest, 'wrong service manifest')
+    if has_pages(slug, number):
+        browse = manifest.get('browse')
+        require(set(manifest) <= {'id', 'name', 'version', 'protocol', 'request', 'settings', 'browse', 'editor', 'autoHosts'}
+                and manifest.get('request') == ['ui'] and isinstance(manifest.get('settings'), list)
+                and isinstance(browse, dict) and browse.get('actions') == ['search']
+                and isinstance(browse.get('hosts'), list) and (slug == 'musicnest' or 1 <= len(browse['hosts']) <= 16),
+                'native page requires a UI playback service')
     if 'lyricSearch' in profile:
         # Standalone candidate search is not a playback service with browse.lyrics.
         require(set(manifest) == {'id', 'name', 'version', 'protocol', 'request', 'settings', 'lyricSearch'}
@@ -150,51 +173,249 @@ def check_manifest(manifest, slug, number):
                 and field['type'] == 'choice' and field['options'] == [], 'expected unbound MusicNest template')
 
 
-def verify(file, arch, source, slug, number):
-    require(0 < file.stat().st_size <= 4 << 20, 'invalid archive size')
-    with gzip.open(file, 'rb') as compressed:
-        raw = compressed.read((80 << 20) + 1)
-    require(len(raw) <= 80 << 20, 'oversized archive')
+def read_archive(file, archive_sha=None):
+    require(file.is_file() and not file.is_symlink() and 0 < file.stat().st_size <= 4 << 20,
+            'invalid archive size or file')
+    # Like Core, accept one complete gzip member. Reject hidden GNU/PAX/sparse
+    # headers before tarfile has an opportunity to expand or alias paths.
+    compressed = file.read_bytes()
+    if archive_sha is not None:
+        require(digest(compressed) == archive_sha, 'archive does not match signed catalog')
+    decoder = zlib.decompressobj(wbits=31)
+    raw = decoder.decompress(compressed, (80 << 20) + 1)
+    require(decoder.eof and not decoder.unused_data and len(raw) <= 80 << 20, 'invalid gzip framing or size')
+    offset = 0
+    for _ in range(64):
+        header = raw[offset:offset+512]
+        if header == bytes(512):
+            break
+        member = tarfile.TarInfo.frombuf(header, 'utf-8', 'strict')
+        require((member.type == tarfile.DIRTYPE and member.size == 0) or
+                (member.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and 0 < member.size <= 64 << 20),
+                'unexpected tar entry')
+        offset += 512 + ((member.size + 511) // 512) * 512
+    padding = len(raw) - offset
+    require(1024 <= padding <= (64 << 10) + 512 and padding % 512 == 0 and not any(raw[offset:]),
+            'unexpected tar padding')
+    return io.BytesIO(raw)
+
+
+def attach(file, slug, pages):
+    """Join the worker and page builds in a disposable directory, without extracting either."""
+    raw = read_archive(file)
+    with tarfile.open(fileobj=raw, mode='a') as archive:
+        for name in PAGES:
+            path = pages / slug / name
+            require(not path.parent.is_symlink() and path.is_file() and not path.is_symlink()
+                    and 0 < path.stat().st_size <= 65536,
+                    'expected a bounded page package')
+            member = tarfile.TarInfo(f'./{slug}/{name}')
+            member.size = path.stat().st_size
+            with path.open('rb') as stream:
+                archive.addfile(member, stream)
+    file.write_bytes(gzip.compress(raw.getvalue(), mtime=0))
+
+
+@dataclass(frozen=True)
+class Release:
+    manifest: bytes
+    pages: dict
+    revision: bytes
+    worker: bytes = field(compare=False, repr=False)  # architecture-specific
+
+
+def verify(file, arch, source, slug, number, *, tool=None, dev_root=None, worker_only=False, archive_sha=None):
+    native = has_pages(slug, number)
+    # Historical REVISION is authenticated by the signed archive, not the new private tag.
+    require(source is not None or (archive_sha and native and not worker_only and dev_root is None),
+            'historical release requires a pinned native archive')
     manifest = f'{slug}/manifest.json'
     expected = {'worker', 'README.md', 'pack.mjs', 'REVISION', manifest, f"{slug}/{PROFILES[slug]['notice']}"}
-    with tarfile.open(fileobj=io.BytesIO(raw), mode='r:') as archive:
+    pages = {}
+    if native and not worker_only:
+        expected.update(f'{slug}/{name}' for name in PAGES)
+    with tarfile.open(fileobj=read_archive(file, archive_sha), mode='r:') as archive:
         for member in archive:
             if member.isdir() and member.name in ('.', './' + slug):
                 continue
             path = member.name.removeprefix('./')
-            require(member.isfile() and member.size > 0 and path in expected, 'unexpected or empty member')
+            require(member.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and member.size > 0
+                    and path in expected, 'unexpected or empty member')
             expected.remove(path)
+            require(path == 'worker' or member.size <= 1 << 20, 'oversized non-worker file')
             if path == 'worker':
-                header = archive.extractfile(member).read(20)
-                require(member.size <= 64 << 20 and header.startswith(b'\x7fELF\x02\x01')
-                        and header[18:20] == MACHINES[arch].to_bytes(2, 'little'), 'wrong worker architecture')
+                worker = archive.extractfile(member).read()
+                require(member.size <= 64 << 20 and worker.startswith(b'\x7fELF\x02\x01')
+                        and worker[18:20] == MACHINES[arch].to_bytes(2, 'little'), 'wrong worker architecture')
             elif path == 'REVISION':
-                require(archive.extractfile(member).read() == (source + '\n').encode(), 'wrong revision')
+                revision = archive.extractfile(member).read()
+                require(re.fullmatch(rb'[0-9a-f]{40}\n', revision) and
+                        (source is None or revision == (source + '\n').encode()), 'wrong revision')
+            elif path == 'pack.mjs' and native:
+                require(digest(archive.extractfile(member).read()) == PACK_SHA256, 'unreviewed operator packer')
             elif path == manifest:
                 require(member.size <= 32768, 'oversized manifest')
-                check_manifest(json.load(archive.extractfile(member)), slug, number)
+                metadata = archive.extractfile(member).read()
+                check_manifest(json.loads(metadata), slug, number)
+            elif path in (f'{slug}/{name}' for name in PAGES):
+                require(member.size <= 65536, 'oversized page')
+                pages[path.split('/')[1]] = archive.extractfile(member).read()
     require(not expected, f'missing files: {sorted(expected)}')
+    if pages:
+        require(tool is not None, 'missing trusted page verifier')
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in PAGES:
+                (Path(tmp)/name).write_bytes(pages[name])
+            command = [tool, 'verify', slug, number, tmp]
+            if dev_root is not None:
+                command.append(dev_root)
+            subprocess.run(command, check=True, env={})
+    return Release(metadata, pages, revision, worker)
+
+
+def reuse_request(value, slug, number, mode):
+    if value == '':
+        return None, {}
+    match = re.fullmatch(rf'({VERSION}):x86_64=([0-9a-f]{{64}}),aarch64=([0-9a-f]{{64}})', value)
+    require(match and mode in ('check', 'publish') and PROFILES[slug]['market'],
+            'expected explicit market worker version and both SHA-256 pins')
+    old, x86, arm = match.groups()
+    require(x86 != arm, 'expected distinct architecture-specific worker pins')
+    require(has_pages(slug, old) and version('v' + old) < version('v' + number)
+            and max(version('v' + old)) < 100_000, 'expected an older native release')
+    return old, {'x86_64': x86, 'aarch64': arm}
+
+
+def strict_json(raw):
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(obj) == len(pairs), 'duplicate JSON key')
+        return obj
+
+    def reject(_):
+        raise ValueError('expected integer JSON numbers')
+
+    return json.loads(raw, object_pairs_hook=unique, parse_float=reject, parse_constant=reject)
+
+
+def contract(metadata):
+    manifest = strict_json(metadata.decode('utf-8'))
+    del manifest['version']  # Include even editor text and all nested version fields.
+    return digest(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode())
+
+
+def signed_digests(root, slug, old):
+    raw = (root/'services-v2.json').read_bytes()
+    require(0 < len(raw) <= 512 << 10, 'invalid service catalog size')
+    envelope = strict_json(raw)
+    require(set(envelope) == {'payload', 'signature'}, 'unexpected catalog envelope')
+    verify_signature((root/'services.pub').read_text().strip(), envelope['payload'], envelope['signature'])
+    catalog = strict_json(envelope['payload'])
+    require(set(catalog) == {'format', 'revision', 'expires', 'items'} and catalog['format'] == 'yunn.services.v1'
+            and type(catalog['revision']) is int and catalog['revision'] > 0
+            and type(catalog['expires']) is int and catalog['expires'] > time.time(), 'invalid or expired catalog')
+    service_id = 'tech.yunn.' + slug
+    matches = [item for item in catalog['items'] if item['version'] == old and
+               (item['id'] == service_id or item['slug'] == slug)]
+    require(len(matches) == 1, 'missing or ambiguous signed release')
+    item = matches[0]
+    sums = item['digests']
+    require(item == dict(id=service_id, slug=slug, name=PROFILES[slug]['name'], version=old, digests=sums)
+            and set(sums) == set(MACHINES) and all(re.fullmatch('[0-9a-f]{64}', s) for s in sums.values()),
+            'unexpected signed release identity or digests')
+    return sums
+
+
+def reuse_workers(slug, old, pins, temp):
+    """Only run in the public resolve job, before any private checkout or signing."""
+    sums = signed_digests(Path(__file__).resolve().parents[2], slug, old)
+    tag = f'{slug}-v{old}'
+    releases = {}
+    for arch in MACHINES:
+        file = temp/f'{tag}-linux-{arch}.tar.gz'
+        url = f'https://github.com/ca-x/yunn-plugins-releases/releases/download/{tag}/{file.name}'
+        subprocess.run(['curl', '-q', '-fsSL', '--proto', '=https', '--proto-redir', '=https',
+                        '--max-redirs', '3', '--max-time', '60',
+                        '--max-filesize', str(4 << 20), '-o', file, url], env={}, check=True)
+        data = verify(file, arch, None, slug, old, tool=temp/'native-pages', archive_sha=sums[arch])
+        require(digest(data.worker) == pins[arch], 'old worker SHA-256 mismatch')
+        releases[arch] = data
+    require(releases['x86_64'] == releases['aarch64'], 'inconsistent old releases across architectures')
+    expected = contract(releases['x86_64'].manifest)
+    out = temp/'reused-workers'
+    out.mkdir()
+    for arch, data in releases.items():
+        (out/arch).write_bytes(data.worker)
+    return expected
+
+
+def check_new_release(slug, number, tags):
+    # The template isn't in services-v2.json. Published tags cover it as well.
+    require(has_pages(slug, number), 'cannot publish another legacy worker')
+    for tag in tags:
+        if tag.startswith(slug + '-v'):
+            require(version('v' + number) > version(tag.split('-', 1)[1]), 'service version must increase')
 
 
 def main():
     env = os.environ
     tag, source, mode = env['TAG'], env['SOURCE'], env['MODE']
     slug, number, profile = resolve(tag, source, mode)
+    request = env.get('REUSE_WORKER', '')
+    old, pins = reuse_request(request, slug, number, mode)
     if sys.argv[1] == 'resolve':
         if mode == 'publish':
-            check_core(profile)
+            if slug in NATIVE_FROM:
+                tags = subprocess.check_output(['git', 'tag', '--list', slug + '-v*'], text=True)
+                check_new_release(slug, number, tags.splitlines())
+            if not (profile.get('native') and profile['market']):
+                check_core(profile)
         slot = '' if 'lyricSearch' in profile else '，授权槽 5001'
         notes = f"Core ≥ {profile['core']}{slot}。{profile['notes']}"
         if profile['market']:
             notes += '经独立签发后可从韵声插件市场安装。'
+        if old:
+            notes += f' 仅更新界面，复用 Worker（版本及 SHA-256）：{request}。'
         outputs = dict(slug=slug, version=number, notice=profile['notice'], notes=notes,
+                       native=json.dumps(profile.get('native', False)), packer=PACK_SHA256,
                        title=profile.get('title', profile['name']), market=json.dumps(profile['market']))
         for key, value in outputs.items():
             print(f'{key}={value}')
-    elif sys.argv[1] == 'verify':
+    elif sys.argv[1] == 'core-ready':
+        require(mode == 'publish' and profile.get('native') and profile['market'], 'not a native catalog release')
+        check_core(profile)
+    elif sys.argv[1] == 'reuse':
+        require(old, 'missing explicit worker pins')
+        print('contract=' + reuse_workers(slug, old, pins, Path(env['RUNNER_TEMP'])))
+    elif sys.argv[1] in ('worker', 'assemble', 'verify'):
+        worker_only = sys.argv[1] == 'worker'
+        assemble = sys.argv[1] == 'assemble'
+        require(not worker_only or (len(sys.argv) == 3 and mode != 'renew'), 'unsupported worker build')
+        require(not assemble or mode != 'renew', 'renewal must use original release bytes')
+        first = None
+        published = {}
+        require(not assemble or len(sys.argv) == 2, 'assemble both architectures together')
         for arch in sys.argv[2:] or MACHINES:
             require(arch in MACHINES, 'unsupported architecture')
-            verify(Path(env['RELEASE_DIR'])/f'{tag}-linux-{arch}.tar.gz', arch, source, slug, number)
+            file = Path(env['RELEASE_DIR'])/f'{tag}-linux-{arch}.tar.gz'
+            tool = dev_root = None
+            if profile.get('native') and not worker_only:
+                tool = Path(env['RUNNER_TEMP'])/'page-tool/native-pages'
+                pages = Path(env['RUNNER_TEMP'])/'pages'
+                if assemble:
+                    attach(file, slug, pages)
+                if mode == 'check':
+                    dev_root = pages/'pages.pub'
+            data = verify(file, arch, source, slug, number, tool=tool, dev_root=dev_root, worker_only=worker_only)
+            if old:
+                require(digest(data.worker) == pins[arch], 'reused worker SHA-256 mismatch')
+                require(contract(data.manifest) == env.get('REUSE_CONTRACT'), 'worker manifest contract changed')
+            require(first is None or first == data, 'manifest or native pages differ between architectures')
+            first = data
+            if sys.argv[1] == 'verify' and mode == 'publish' and profile.get('native') and profile['market']:
+                published[arch] = digest(data.worker)
+        if published.keys() == MACHINES.keys():
+            print(f"{tag} reuse_worker={number}:x86_64={published['x86_64']},aarch64={published['aarch64']}")
     else:
         raise ValueError('unknown command')
 
