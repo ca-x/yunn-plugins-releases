@@ -4,7 +4,7 @@
 
 [附加歌词源](lyric-search-v1.md)从 `lyrics-v0.1.1` 起要求 **Core ≥ 0.3.70** 和双页，桌面及 Android 客户端 ≥ 0.3.66 支持歌词版本选择页。不要添加 `browse` 或在线音源授权。`lyrics-v0.1.0` 仍按无页包验证，不能向旧版本追加页面。
 
-**歌词效果 / Lyric styles** 从 `lyricstyles-v0.1.0` 起单独发行，要求 **Core ≥ 0.3.70**、**桌面或 Android 客户端 ≥ 0.3.66**。管理员从官方市场安装后，有歌词读取权限的普通用户即可在全屏歌词、设置和桌面歌词（支持的平台）选择效果。默认仍是本地经典样式。它只负责显示，不依赖 `lyrics`、联网搜词或在线音源授权槽 5001。
+**歌词效果 / Lyric styles** `lyricstyles-v0.1.1` 要求 **Core ≥ 0.3.70**、**桌面或 Android 客户端 ≥ 0.3.67**。管理员从官方市场安装后，有歌词读取权限的用户可在「播放选项 → 歌词效果」和桌面歌词设置（支持的平台）选择效果。默认仍是本地经典样式。它只负责显示，不依赖 `lyrics`、联网搜词或在线音源授权槽 5001。
 
 **播放器主题 / Player themes** 从 `players-v0.1.0` 起单独发行，要求 **Core ≥ 0.3.71**、**桌面或 Android 客户端 ≥ 0.3.67**。管理员从官方市场安装后，播放页的主题选择器增加八款主题。原生客户端保留内置的默认封面界面。插件只负责展示，不依赖歌词插件或在线音源授权槽 5001。
 
@@ -25,7 +25,8 @@ tool="$CARGO_TARGET_DIR/debug/native-pages"
 "$tool" verify lyrics 0.1.1 "$work/lyric-pages/lyrics" "$work/lyric-pages/pages.pub"
 for slug in lyricstyles players; do  # 也可以只指定其中一个
   "$tool" dev "$services" "$work/$slug-pages" "$slug"
-  "$tool" verify "$slug" 0.1.0 "$work/$slug-pages/$slug" "$work/$slug-pages/pages.pub"
+  version=$(node -p 'require(process.argv[1]).version' "$services/$slug/manifest.json")
+  "$tool" verify "$slug" "$version" "$work/$slug-pages/$slug" "$work/$slug-pages/pages.pub"
 done
 ```
 
@@ -37,11 +38,11 @@ done
 
 ## 歌词效果和播放器主题：纯页面发行
 
-`lyricstyles` 和 `players` 分别在官方 V2 市场发行。每次只取对应的 `services/<slug>/{manifest.json,README.md,native/Page.tsx}`，不加入 Cargo 工作区。以下是各自完整的 0.1.0 清单。每个插件只声明自己的展示能力，不能混用或附带 `sha256`、`native`、`lyricSearch`、设置项、播放能力或网络域名。`GetPage` 的 `revision` 分别固定为 `styles.v1`、`players.v1`，不写入清单或市场目录。
+`lyricstyles` 和 `players` 分别在官方 V2 市场发行。每次只取对应的 `services/<slug>/{manifest.json,README.md,native/Page.tsx}`，不加入 Cargo 工作区。以下是两份清单示例，发行时以对应标签的版本为准。每个插件只声明自己的展示能力，不能混用或附带 `sha256`、`native`、`lyricSearch`、设置项、播放能力或网络域名。`GetPage` 的 `revision` 分别固定为 `styles.v1`、`players.v1`，不写入清单或市场目录。
 
 ```json
 {
-  "id": "tech.yunn.lyricstyles", "name": "歌词效果 / Lyric styles", "version": "0.1.0",
+  "id": "tech.yunn.lyricstyles", "name": "歌词效果 / Lyric styles", "version": "0.1.1",
   "protocol": 2, "request": ["ui"], "settings": [], "lyricStyles": {"version": 1}
 }
 ```
@@ -53,17 +54,18 @@ done
 }
 ```
 
-沿用下方 `service.yml`，单独传 `lyricstyles-v0.1.0` 或 `players-v0.1.0` 和对应的 40 位私仓提交，`reuse_worker` 必须留空。`check` 和 `publish` 仍构建公开可信工具、编译页面、验证双宿主，但跳过整个私仓 Worker 矩阵和部署者打包器。**没有 Worker，不提供部署者自签包**。
+沿用下方 `service.yml`，单独传 `lyricstyles-vX.Y.Z` 或 `players-vX.Y.Z` 和对应的 40 位私仓提交，`reuse_worker` 必须留空。`check` 和 `publish` 仍构建公开可信工具、编译页面、验证双宿主，但跳过整个私仓 Worker 矩阵和部署者打包器。**没有 Worker，不提供部署者自签包**。
 
 同一份归档分别命名为 `<tag>-linux-x86_64.tar.gz` 和 `<tag>-linux-aarch64.tar.gz`。只允许 `REVISION` 及 `<slug>/` 下的 `manifest.json`、`README.md`、`desktop.nshpkg`、`android.nshpkg` 五个普通文件。`services-v2.json` 仍只追加标准条目，两架构摘要相同，不增加能力字段。`renew` 使用正式原包，不编译或重签页面。
 
-沿用上面的开发包和变量，在公开仓根目录离线演练两份归档。这里的 `SOURCE` 仅为合成测试值；`verify` 的开发公钥只用于 `check`。核验正式页包时，将两个 `.nshpkg` 单独放在空目录中运行 `"$tool" verify "$slug" 0.1.0 目录`，不传开发公钥。
+沿用上面的开发包和变量，在公开仓根目录离线演练两份归档。这里的 `SOURCE` 仅为合成测试值；`verify` 的开发公钥只用于 `check`。核验正式页包时，将两个 `.nshpkg` 单独放在空目录中运行 `"$tool" verify "$slug" "$version" 目录`，不传开发公钥。
 
 ```sh
 (
   set -eu
   slug=players  # 或 lyricstyles
-  export RUNNER_TEMP="$work/$slug-check" TAG="$slug-v0.1.0" MODE=check REUSE_WORKER=''
+  version=$(node -p 'require(process.argv[1]).version' "$services/$slug/manifest.json")
+  export RUNNER_TEMP="$work/$slug-check" TAG="$slug-v$version" MODE=check REUSE_WORKER=''
   export SOURCE=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa RELEASE_DIR="$RUNNER_TEMP/release"
   mkdir -p "$RELEASE_DIR" "$RUNNER_TEMP/page-tool"
   cp "$tool" "$RUNNER_TEMP/page-tool/native-pages"

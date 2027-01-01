@@ -1,6 +1,12 @@
 # 韵声插件市场 · Yunn Plugins
 
-[下载最新签名目录](https://github.com/ca-x/yunn-plugins-releases/releases/latest/download/catalog.json) · [所有版本](https://github.com/ca-x/yunn-plugins-releases/releases) · [公钥](catalog.pub) · [校验和](SHA256SUMS)
+[下载 v1 主题目录](https://github.com/ca-x/yunn-plugins-releases/releases/latest/download/catalog.json) · [可下载的发行包](https://github.com/ca-x/yunn-plugins-releases/releases) · [公钥](catalog.pub) · [校验和](SHA256SUMS)
+
+**安装或更新插件**：请在 Core 的「插件管理 → 插件市场 → 官方目录」选择「全部」，点「检查插件更新」。[服务插件](services-v2.json)和[音效包](effects-v1.json)分别签发；GitHub 的 Latest 仅指 v1 主题目录。
+
+旧版发行包可能已归档。已安装的服务插件仍用本地原包和签名目录中的历史摘要验包。旧下载地址失效时，请刷新目录后下载当前版本；需要离线恢复时，请保留同一时点的安装包、目录和数据备份。
+
+## v1 只读主题与布局
 
 当前版本、修订号、源码提交与摘要见 [market.json](market.json)，当前有效清单以签名 [catalog.json](catalog.json) 为准。
 
@@ -51,11 +57,11 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 
 本地检查：`actionlint` 和 `python3 -B -m unittest discover -s .github/ci -v`。发行使用 GitHub 托管 Linux 环境的 Git、GitHub CLI、Python 3、OpenSSL 3、Rust/Cargo 和 Node.js，使用固定提交的 `actions/checkout`（MIT）；不向插件包添加运行时依赖。
 
-## V2 插件：在线音源、附加歌词源与歌词效果
+## V2 插件：在线音源、歌词与播放器主题
 
-服务插件按 `插件名-vX.Y.Z` 独立发版，v1 定时任务会跳过这些标签，服务发布不改变 Latest。支持 Linux x86_64 / aarch64。在线音源需要旗舰版槽位 5001；**附加歌词源和歌词效果都不需要该槽位**。
+服务插件按 `插件名-vX.Y.Z` 独立发版，v1 定时任务会跳过这些标签，服务发布不改变 Latest。支持 Linux x86_64 / aarch64。在线音源需要旗舰版槽位 5001；**附加歌词源、歌词效果和播放器主题都不需要该槽位**。
 
-**新一批在线音源请先升级到 Core ≥ 0.3.69。** 自下表所列版本起，两个 Linux 架构的发行包都必须附带同一对桌面和 Android 签名原生扩展页。见[本机构建、验签、部署者打包和 CI 签发说明](docs/native-pages.md)。历史服务包不补页。两款歌词插件分别安装，需 Core ≥ 0.3.70，原生页面需客户端 ≥ 0.3.66。
+**新一批在线音源请先升级到 Core ≥ 0.3.69。** 自下表所列版本起，两个 Linux 架构的发行包都必须附带同一对桌面和 Android 签名原生扩展页。见[本机构建、验签、部署者打包和 CI 签发说明](docs/native-pages.md)。历史服务包不补页。两款歌词插件分别安装，需 Core ≥ 0.3.70。附加歌词源的原生页面需客户端 ≥ 0.3.66。
 
 | 源码标签 | 插件 ID | 最低 Core | 分发方式 |
 | --- | --- | --- | --- |
@@ -63,25 +69,26 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 | `mygo-v*` | `tech.yunn.mygo` | 0.1.2 起需 0.3.69 | 官方市场 · MyGo Music；离线打包加 `--mygo` |
 | `netease-v*` | `tech.yunn.netease` | 0.2.3 起需 0.3.69 | 官方市场 · 网易云音乐 / NetEase Cloud Music |
 | `radio-v*` | `tech.yunn.radio` | 0.2.1 起需 0.3.69 | 官方市场 · 世界电台 / Radio Browser；离线打包加 `--radio` |
+| `players-v*` | `tech.yunn.players` | 0.3.71 | 官方市场 · 播放器主题 / Player themes；纯页面，无 Worker |
 | `lyricstyles-v*` | `tech.yunn.lyricstyles` | 0.3.70 | 官方市场 · 歌词效果 / Lyric styles；纯页面，无 Worker |
 | `lyrics-v*` | `tech.yunn.lyrics` | 0.1.1 起需 0.3.70 | 官方市场 · 附加歌词源 / Additional lyric sources；离线打包加 `--lyrics` |
 | `musicnest-v*` | `tech.yunn.musicnest` | 0.1.1 起需 0.3.69 | **仅通用发行模板，部署者签署，不进官方市场** |
 
-**歌词效果 0.1.0** 由管理员在插件市场安装一次。进入全屏歌词或设置，选择沉浸景深、唱片海报、烟墨纸页、倾斜节拍或星芒光谱。桌面歌词可跟随播放器或单独选择。无需开启联网搜词，不修改歌词文件。卸载或不可用时回到经典列表；Web 播放器不执行原生页。
+**播放器主题 0.1.0** 和 **歌词效果 0.1.1** 由管理员按需安装。桌面和 Android 客户端 ≥ 0.3.67 可在播放页切换八款主题，或在「播放选项 → 歌词效果」选择八款效果。桌面歌词可跟随播放器或单独选择。插件不可用时保留默认封面和经典列表；Web 播放器不执行原生页。
 
 **附加歌词源 0.1.1** 可从网易云音乐、QQ 音乐、酷我音乐和酷狗音乐搜索曲库歌曲的歌词候选，不提供音频播放，也不需要安装网易云音乐播放插件。安装不等于授权。管理员需在 Core 的资料维护设置中允许联网和歌词查询，启用「附加歌词源」，再逐个选择来源。Core 将歌名、艺人和时长交给插件，搜索词可能发送到所选平台。来源的域名集合变化后须重新确认。
 
 内置来源未找到可靠歌词时，Core 可向已授权且可用的附加源补查；原生候选页可手动切换版本。`lyrics-v0.1.1` 包内的说明和许可见 `lyrics/README.md`。离线打包时 `--lyrics` 不接收域名或 `--no-lyrics`。发行清单使用协议 2、`request: ["ui"]`、空 `settings` 和 [歌词检索协议 `lyricSearch` v1](docs/lyric-search-v1.md)，不得声明 `browse`、`editor` 或 `autoHosts`。CI 除检查通用协议外，还会逐项核对[发行配置](.github/ci/service-profiles.json)中四个来源的键、双语名称和精确域名列表。
 
-**网易云音乐 0.2.0** 支持向配对客户端共享云盘、喜欢的音乐和创建、收藏的歌单，默认关闭。 可匿名使用，也可由管理员在插件设置中扫码登录。启用前核对并允许播放域名（可按音源自动批准固定的 1 个 API 和 5 个媒体域名）。默认仅保留在 Core 内存，最多 24 小时。Core 0.3.59 起，更新音源后可在扫码前勾选「保持登录」，平台允许时加密保存，最长 30 天，退出、停用或修改来源即失效；共享该来源的用户可按平台当次授权播放。登录不保证可播，不支持试听或 DRM。包内的 `netease/README.md` 包含许可和配置说明。
+**网易云音乐 0.2.3** 支持向配对客户端共享云盘、喜欢的音乐和创建、收藏的歌单，默认关闭。可匿名使用，也可由管理员在插件设置中扫码登录。启用前核对并允许播放域名（可按音源自动批准清单中列出的域名）。默认仅保留在 Core 内存，最多 24 小时。Core 0.3.59 起，更新音源后可在扫码前勾选「保持登录」，平台允许时加密保存，最长 30 天，退出、停用或修改来源即失效；共享该来源的用户可按平台当次授权播放。登录不保证可播，不支持试听或 DRM。包内的 `netease/README.md` 包含许可和配置说明。
 
 **世界电台 0.2.3** 在「广播」浏览热门台、按地区、语言、标签、最低码率筛选，支持排序和共享收藏。搜索词会发送给 Radio Browser 主目录 `de1.api.radio-browser.info`，主目录不可用时可能发给备用目录 `fi1.api.radio-browser.info`。浏览和搜索不需要开放任意域名。收听时，管理员需单独开启「自动允许公网 HTTPS 播放请求」；这项权限不限于两个目录域名，请只对可信来源开启。原生客户端自动选择直连或 Core 中转，支持未加密 MP3/AAC-LC HLS；明文 HTTP 需管理员额外授权。目录状态可能滞后。
 
 0.2.3 配合客户端 ≥ 0.3.66，当前音源的搜索结果或收藏列表为空时仍能操作正在收听的电台。此次仅更新页面，固定复用 0.2.2 的双架构 Worker。官方市场安装无需自行打包。仅部署者离线签署时，核对 `SHA256SUMS`、`REVISION` 和 `radio/README.md` 后，在解压目录用 Node ≥ 22 执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --radio`。私钥须为仓库外权限 0600 的部署者 Ed25519 密钥，不能用于官方目录。`--radio` 不接收域名或 `--no-lyrics`。
 
-**MusicNest** 的 `browse.hosts` 和 `host` 选项均留空，模板不能直接安装。下载匹配架构的 Release，核对 `SHA256SUMS`、`REVISION` 和包内说明后，由部署者在解压目录执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --musicnest library.example.org --native ./musicnest`（0.1.1 起，先独立验签；0.1.0 不加 `--native`）。示例域名须替换为唯一获授权的 HTTPS 反代域名，反代只允许获授权 Core 访问。使用仓库外、权限 0600 的部署者 Ed25519 私钥；变更域名须重新签署。服务许可见 `musicnest/THIRD-PARTY.txt`。工作流不接收域名或部署者密钥。
+**MusicNest** 的 `browse.hosts` 和 `host` 选项均留空，模板不能直接安装。下载匹配架构的 Release，核对 `SHA256SUMS`、`REVISION` 和包内说明后，由部署者在解压目录执行 `node pack.mjs ./worker "$HOME/yunn-service.pem" ./signed --musicnest library.example.org --native ./musicnest`（先独立验签）。示例域名须替换为唯一获授权的 HTTPS 反代域名，反代只允许获授权 Core 访问。使用仓库外、权限 0600 的部署者 Ed25519 私钥；变更域名须重新签署。服务许可见 `musicnest/THIRD-PARTY.txt`。工作流不接收域名或部署者密钥。
 
-在本仓库 `main` 手动运行 [service.yml](https://github.com/ca-x/yunn-plugins-releases/actions/workflows/service.yml)，填写私有源码 `tag`（如 `radio-v0.2.1`、`lyrics-v0.1.0` 或 `netease-v0.2.3`）及其对应的完整 40 位提交 `revision`：
+在本仓库 `main` 手动运行 [service.yml](https://github.com/ca-x/yunn-plugins-releases/actions/workflows/service.yml)，填写私有源码 `tag`（如 `radio-v0.2.3`、`lyrics-v0.1.1` 或 `netease-v0.2.3`）及其对应的完整 40 位提交 `revision`：
 
 1. 先跑 `check`。有 Worker 时用 `rust:1.100-bookworm` 和锁定依赖测试、构建双架构 worker（纯页面插件不含 Worker 和打包脚本），检查清单、许可、打包工具和源码提交，原生页只用临时开发根签名，不创建 Release 或签发目录。网易云音乐和 MusicNest 的 `browse.lyrics: true` 只表示可为该音源的曲目返回歌词，与独立的 `lyricSearch` 不同。不得使用离线兼容选项 `--no-lyrics` 构建市场包。
 2. 核对结果后使用相同输入跑 `publish`。带原生页的市场插件先重新构建、独立签发原生页、校验并创建 Release，允许先下载做安装测试，随后在上架前匿名检查最低版本 Core 的 Linux amd64、arm64 两个镜像。其他插件在构建前核对相应前置条件。MusicNest 到此结束；其余服务须通过下述独立签发才在市场生效。
@@ -90,12 +97,12 @@ plugin_catalog_key = "331f3b7f93b780bfe121fdb6ab70ce871855a143c37370c88267ae39bc
 歌词效果发版示例（在私有源码仓库中运行，确保远端不可移动标签已就绪）：
 
 ```sh
-tag=lyricstyles-v0.1.0
+tag=lyricstyles-v$(node -p 'require("./services/lyricstyles/manifest.json").version')
 revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
 gh workflow run service.yml -R ca-x/yunn-plugins-releases --ref main -f tag="$tag" -f revision="$revision" -f mode=check
 ```
 
-命令只提交任务，不等待运行结果。确认 `check` 成功、两份包和最低 Core 双架构镜像均已核对后，沿用同一 `revision`：
+命令只提交任务，不等待运行结果。仅对尚未发布的新标签，在 `check` 成功、两份包和最低 Core 双架构镜像均已核对后，沿用同一 `revision`：
 
 ```sh
 gh workflow run service.yml -R ca-x/yunn-plugins-releases --ref main -f tag="$tag" -f revision="$revision" -f mode=publish
@@ -111,12 +118,14 @@ node --test .github/scripts/catalog.test.mjs
 
 ## 原生服务目录（独立签发）
 
-Core ≥ 0.3.45 使用[自动更新的签名目录](services-v2.json)，收录 [LX 正式版](https://github.com/ca-x/yunn-plugins-releases/releases?q=lx-v)。重新导入 JS 并启用后可直接选平台搜索，不再导入歌单。播放需另行批准域名。安装 [MyGo Music](https://github.com/ca-x/yunn-plugins-releases/releases?q=mygo-v) 前须升级至 Core ≥ 0.3.49；旧版即使看到条目也无法识别新清单。
+Core ≥ 0.3.45 使用[自动更新的签名目录](services-v2.json)，收录 [LX 正式版](https://github.com/ca-x/yunn-plugins-releases/releases?q=lx-v)。重新导入 JS 并启用后可直接选平台搜索，不再导入歌单。播放需另行批准域名。安装 [MyGo Music](https://github.com/ca-x/yunn-plugins-releases/releases?q=mygo-v) 等插件前，先核对上表的最低 Core 版本。
 
-**安装附加歌词源 0.1.0 或网易云音乐 0.1.2 前，请先将 Core 升到 0.3.54 或更高版本。** Core 0.3.52–0.3.53 只接受网易云音乐 0.1.0，不支持附加歌词源。Core 0.3.45–0.3.51 严格校验 `yunn.services.v1`，条目只能含 `id`、`name`、`slug`、`version`、`digests`。增加 `min_version` 会导致整份目录被拒绝。最低版本只用于发行检查和说明，`browse.lyrics` 和 `lyricSearch` 只在包内清单声明。旧 Core 可刷新目录、安装兼容插件，但会在验包时拒绝不认识的能力。
+Core 0.3.45–0.3.51 严格校验 `yunn.services.v1`，条目只能含 `id`、`name`、`slug`、`version`、`digests`。增加 `min_version` 会导致整份目录被拒绝。最低版本只用于发行检查和说明，`browse.lyrics` 和 `lyricSearch` 只在包内清单声明。旧 Core 可刷新目录、安装兼容插件，但会在验包时拒绝不认识的能力。
 
-Core 0.3.44 内置[服务公钥](services.pub)与首份[签名目录](services.json)。修订 1 收录 [LX 1.1.0](https://github.com/ca-x/yunn-plugins-releases/releases/tag/lx-v1.1.0)（Linux x86_64、aarch64），保留 1.0.0 供重启验包，2027-12-28 00:00 UTC 到期。管理员在官方市场选择「在线音源 → 检查音源插件更新」，确认后再安装。需旗舰版槽位 5001，升级后重新导入并审批来源。包内没有音源。
+Core 0.3.44 内置[服务公钥](services.pub)与首份[签名目录](services.json)。修订 1 收录 [LX 1.1.0](https://github.com/ca-x/yunn-plugins-releases/releases/tag/lx-v1.1.0)（Linux x86_64、aarch64），保留 1.0.0 的摘要供重启验包，2027-12-28 00:00 UTC 到期。管理员在官方市场选择「在线音源 → 检查音源插件更新」，确认后再安装。需旗舰版槽位 5001，升级后重新导入并审批来源。包内没有音源。
 
 `services.json` 中的 `signature` 为 Ed25519 十六进制签名，消息是 `payload` 字符串原始 UTF-8 字节，不重排 JSON。公钥以 Core 内置值为准，不在线更换。每次发布提升修订，保留历史条目并追加新版本。过期后停止新安装，已安装包仍会在启动时核验。构建成功不代表获准分发，主题发布流程和密钥均不能授权原生程序。
 
-市场插件发布后，独立签名任务重新下载两个包，核对构建摘要、Release 摘要、源码提交及清单，只更新 `services-v2.json`。各插件按 ID 独立递增版本，保留全部历史。`renew` 仅允许以所选插件的最新标签、原提交和相同的两个包续期，不构建、不追加版本。失败后重试失败任务，禁止移动标签或覆盖正式包。签名使用限 main 分支的 `service-signing` 环境，构建任务无法读取签名密钥，签名任务不执行包内代码。管理员仍需确认安装。
+市场插件发布后，独立签名任务重新下载两个包，核对构建摘要、Release 摘要、源码提交及清单，只更新 `services-v2.json`。各插件按 ID 独立递增版本，目录保留全部历史摘要。`renew` 仅允许以所选插件的最新标签、原提交和相同的两个包续期，不构建、不追加版本。失败后重试失败任务，禁止移动标签或覆盖正式包。签名使用限 main 分支的 `service-signing` 环境，构建任务无法读取签名密钥，签名任务不执行包内代码。管理员仍需确认安装。
+
+归档旧版前，先核对当前市场、Core 内置及独立目录各自提供的版本、最新自托管模板、代理测速校验文件，以及音效 `dataTag` 和复用的 Worker。保留这些发行包。对其余版本，先备份 Release 元数据、原始附件和摘要，复验后仅移除 Release，不删除或移动 Git 标签，不改写签名历史。
